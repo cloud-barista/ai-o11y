@@ -1,7 +1,7 @@
 // Package query plans and runs metric queries over a backend: it splits large
 // target sets into chunks a backend serves well, runs them in parallel and
 // merges what they return.
-package query
+package promql
 
 import (
 	"context"

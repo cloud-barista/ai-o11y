@@ -1,0 +1,151 @@
+# yaml-language-server: $schema=./bindings.schema.json
+# How the Prometheus family (Thanos, VictoriaMetrics) fills every catalog field.
+# See README.md. Every field of internal/monitoring/catalog/fields must be here.
+
+# targets: the label the stored series carry for each sub-target kind.
+targets:
+  disk: device
+  mount: mountpoint
+  interface: device
+  gpu: uuid
+  mig: gpu_instance_id
+  process: process_executable_name
+
+# fields: single = one stored metric as it is (summed per VM and sub-target),
+#         computed = a Go expression in computed_<area>.go,
+#         unsupported = this storage cannot answer it, with the reason.
+fields:
+  # cpu
+  cpu.utilization: {type: computed}
+  cpu.utilization.user: {type: computed}
+  cpu.utilization.system: {type: computed}
+  cpu.utilization.nice: {type: computed}
+  cpu.utilization.idle: {type: computed}
+  cpu.utilization.iowait: {type: computed}
+  cpu.utilization.interrupt: {type: computed}
+  cpu.utilization.steal: {type: computed}
+  cpu.utilization.softirq: {type: computed}
+  cpu.logical.count: {type: computed}
+  cpu.physical.count: {type: computed}
+  # disk
+  disk.io: {type: single, collector: hostmetrics, metric: system_disk_io_bytes_total}
+  disk.io.read: {type: computed}
+  disk.io.write: {type: computed}
+  disk.operations: {type: single, collector: hostmetrics, metric: system_disk_operations_total}
+  disk.operations.read: {type: computed}
+  disk.operations.write: {type: computed}
+  disk.operation_time: {type: single, collector: hostmetrics, metric: system_disk_operation_time_seconds_total}
+  disk.operation_time.read: {type: computed}
+  disk.operation_time.write: {type: computed}
+  disk.merged: {type: single, collector: hostmetrics, metric: system_disk_merged_total}
+  disk.merged.read: {type: computed}
+  disk.merged.write: {type: computed}
+  disk.io_time: {type: single, collector: hostmetrics, metric: system_disk_io_time_seconds_total}
+  disk.pending_operations: {type: single, collector: hostmetrics, metric: system_disk_pending_operations}
+  # filesystem
+  filesystem.used: {type: computed}
+  filesystem.free: {type: computed}
+  filesystem.reserved: {type: computed}
+  filesystem.limit: {type: single, collector: hostmetrics, metric: system_filesystem_usage_bytes}
+  filesystem.utilization: {type: computed}
+  filesystem.utilization.free: {type: computed}
+  filesystem.utilization.reserved: {type: computed}
+  filesystem.inodes.used: {type: computed}
+  filesystem.inodes.free: {type: computed}
+  # gpu
+  gpu.utilization: {type: computed}
+  gpu.utilization.encoder: {type: computed}
+  gpu.utilization.decoder: {type: computed}
+  gpu.memory.used: {type: computed}
+  gpu.memory.limit: {type: computed}
+  gpu.memory.utilization: {type: computed}
+  gpu.power: {type: computed}
+  nvidia.utilization.memory: {type: computed}
+  nvidia.temperature.gpu: {type: computed}
+  nvidia.temperature.memory: {type: computed}
+  nvidia.fan.speed: {type: computed}
+  nvidia.clocks.sm: {type: computed}
+  nvidia.clocks.mem: {type: computed}
+  nvidia.pstate: {type: computed}
+  nvidia.clocks_event_reasons.active: {type: computed}
+  nvidia.ecc.errors.corrected.volatile.total: {type: computed}
+  nvidia.ecc.errors.uncorrected.volatile.total: {type: computed}
+  nvidia.ecc.errors.corrected.aggregate.total: {type: computed}
+  nvidia.ecc.errors.uncorrected.aggregate.total: {type: computed}
+  nvidia.retired_pages.double_bit.count: {type: computed}
+  nvidia.retired_pages.pending: {type: computed}
+  nvidia.remapped_rows.correctable: {type: computed}
+  nvidia.remapped_rows.uncorrectable: {type: computed}
+  nvidia.remapped_rows.pending: {type: computed}
+  nvidia.remapped_rows.failure: {type: computed}
+  amd.usage.umc_activity: {type: computed}
+  amd.usage.mm_activity: {type: computed}
+  amd.temperature.edge: {type: computed}
+  amd.temperature.hotspot: {type: computed}
+  amd.temperature.mem: {type: computed}
+  amd.clock.gfx_0.clk: {type: computed}
+  amd.clock.mem_0.clk: {type: computed}
+  amd.mem_usage.used_gtt: {type: computed}
+  amd.mem_usage.total_gtt: {type: computed}
+  amd.energy.total_energy_consumption: {type: computed}
+  amd.pcie.replay_count: {type: computed}
+  amd.ecc.total_correctable_count: {type: computed}
+  amd.ecc.total_uncorrectable_count: {type: computed}
+  amd.ecc.total_deferred_count: {type: computed}
+  nvidia.xid.errors: {type: computed}
+  nvidia.mig.sm.utilization: {type: computed}
+  # memory
+  memory.used: {type: computed}
+  memory.free: {type: computed}
+  memory.buffers: {type: computed}
+  memory.cached: {type: computed}
+  memory.inactive: {type: computed}
+  memory.slab_reclaimable: {type: computed}
+  memory.slab_unreclaimable: {type: computed}
+  memory.limit: {type: single, collector: hostmetrics, metric: system_memory_limit_bytes}
+  memory.utilization: {type: computed}
+  memory.utilization.free: {type: computed}
+  memory.utilization.buffers: {type: computed}
+  memory.utilization.cached: {type: computed}
+  memory.utilization.inactive: {type: computed}
+  memory.utilization.slab_reclaimable: {type: computed}
+  memory.utilization.slab_unreclaimable: {type: computed}
+  memory.linux.available: {type: single, collector: hostmetrics, metric: system_linux_memory_available_bytes}
+  memory.linux.shared: {type: single, collector: hostmetrics, metric: system_memory_linux_shared_bytes}
+  # network
+  network.io: {type: single, collector: hostmetrics, metric: system_network_io_bytes_total}
+  network.io.transmit: {type: computed}
+  network.io.receive: {type: computed}
+  network.packets: {type: single, collector: hostmetrics, metric: system_network_packets_total}
+  network.packets.transmit: {type: computed}
+  network.packets.receive: {type: computed}
+  network.errors: {type: single, collector: hostmetrics, metric: system_network_errors_total}
+  network.errors.transmit: {type: computed}
+  network.errors.receive: {type: computed}
+  network.dropped: {type: single, collector: hostmetrics, metric: system_network_dropped_total}
+  network.dropped.transmit: {type: computed}
+  network.dropped.receive: {type: computed}
+  # paging
+  paging.used: {type: computed}
+  paging.free: {type: computed}
+  paging.cached: {type: computed}
+  paging.utilization: {type: computed}
+  paging.utilization.free: {type: computed}
+  paging.utilization.cached: {type: computed}
+  paging.faults: {type: unsupported, reason: "hostmetrics reports Linux page faults multiplied by 4096 (gopsutil), not a count of faults"}
+  paging.operations: {type: unsupported, reason: "hostmetrics reports the bytes swapped as its major paging operations on Linux, not a count of operations"}
+  # process
+  process.count: {type: single, collector: hostmetrics, metric: system_processes_count}
+  process.count.running: {type: computed}
+  process.count.sleeping: {type: computed}
+  process.count.stopped: {type: computed}
+  process.count.defunct: {type: computed}
+  process.count.blocked: {type: computed}
+  process.count.idle: {type: computed}
+  process.cpu.utilization: {type: single, collector: hostmetrics, metric: process_cpu_utilization_ratio}
+  process.memory.utilization: {type: computed}
+  # system
+  system.uptime: {type: computed}
+  system.load_average.1m: {type: computed}
+  system.load_average.5m: {type: computed}
+  system.load_average.15m: {type: computed}

@@ -14,19 +14,11 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/cloud-barista/ai-o11y/internal/monitoring"
+	"github.com/cloud-barista/ai-o11y/internal/monitoring/backend/promql"
 	"github.com/cloud-barista/ai-o11y/internal/monitoring/catalog"
 )
 
 var update = flag.Bool("update", false, "rewrite golden files")
-
-func builtin(t *testing.T) *catalog.Catalog {
-	t.Helper()
-	c, err := catalog.New(catalog.Builtin())
-	if err != nil {
-		t.Fatalf("catalog: %v", err)
-	}
-	return c
-}
 
 func vm() monitoring.Target {
 	return monitoring.Target{
@@ -65,7 +57,7 @@ func checkGolden(t *testing.T, name string, got []byte) {
 // TestRenderSnapshot pins the whole collector configuration for a VM. Run with
 // -update to rewrite after a deliberate change.
 func TestRenderSnapshot(t *testing.T) {
-	got, err := Render(vm(), kinds, builtin(t), endpoint, Options{})
+	got, err := Render(vm(), kinds, endpoint, Options{})
 	if err != nil {
 		t.Fatalf("Render: %v", err)
 	}
@@ -73,14 +65,13 @@ func TestRenderSnapshot(t *testing.T) {
 }
 
 func TestRenderIsDeterministic(t *testing.T) {
-	c := builtin(t)
 	target := vm()
-	first, err := Render(target, kinds, c, endpoint, Options{})
+	first, err := Render(target, kinds, endpoint, Options{})
 	if err != nil {
 		t.Fatalf("Render: %v", err)
 	}
 	for range 20 {
-		next, err := Render(target, kinds, c, endpoint, Options{})
+		next, err := Render(target, kinds, endpoint, Options{})
 		if err != nil {
 			t.Fatalf("Render: %v", err)
 		}
@@ -95,7 +86,7 @@ func TestRenderProcessorOrder(t *testing.T) {
 		Receivers:  map[string]any{"otlp": map[string]any{}},
 		Processors: map[string]any{"zzz": map[string]any{}},
 	}}
-	got, err := Render(vm(), []monitoring.CollectorKind{extra}, builtin(t), endpoint, Options{})
+	got, err := Render(vm(), []monitoring.CollectorKind{extra}, endpoint, Options{})
 	if err != nil {
 		t.Fatalf("Render: %v", err)
 	}
@@ -106,7 +97,6 @@ func TestRenderProcessorOrder(t *testing.T) {
 }
 
 func TestRenderRejects(t *testing.T) {
-	c := builtin(t)
 	unmapped := vm()
 	unmapped.EntityID = ""
 	cases := map[string]struct {
@@ -124,94 +114,97 @@ func TestRenderRejects(t *testing.T) {
 		"limiter clashes":    {vm(), []monitoring.CollectorKind{Hostmetrics{}, fixedKind{frag: monitoring.ConfigFragment{Processors: map[string]any{MemoryLimiterProcessor: nil}}}}, endpoint},
 	}
 	for name, tc := range cases {
-		if _, err := Render(tc.target, tc.kinds, c, tc.endpoint, Options{}); err == nil {
+		if _, err := Render(tc.target, tc.kinds, tc.endpoint, Options{}); err == nil {
 			t.Errorf("%s: Render succeeded", name)
 		}
 	}
 }
 
-func TestHostmetricsRejectsUnknownMetric(t *testing.T) {
-	rows := []monitoring.MetricRow{{
-		Name: "host.mystery", Area: "cpu", Unit: "1", Kind: monitoring.KindGauge,
-		Exprs: map[string]string{catalog.CollectorHostmetrics: `sum by (entity_id) (system_mystery_total{$sel})`},
-	}}
-	c, err := catalog.New(rows)
+// The top process processor and the process scraper's mutes come with the
+// process scraper.
+func TestHostmetricsTopProcess(t *testing.T) {
+	frag, err := (Hostmetrics{}).Render(vm())
 	if err != nil {
-		t.Fatalf("catalog: %v", err)
+		t.Fatalf("Render: %v", err)
 	}
-	if _, err := (Hostmetrics{}).Render(vm(), c); err == nil {
-		t.Fatal("Render accepted a metric no scraper emits")
+	scrapers := frag.Receivers[HostmetricsReceiver].(map[string]any)["scrapers"].(map[string]any)
+	process, ok := scrapers["process"].(map[string]any)
+	if !ok {
+		t.Fatal("no process scraper")
+	}
+	for _, mute := range processScraperMutes {
+		if process[mute] != true {
+			t.Errorf("%s = %v", mute, process[mute])
+		}
+	}
+	want := map[string]any{"top_n": TopProcesses, "by": []string{"cpu", "memory"}}
+	if top := frag.Processors[TopProcessProcessor]; !reflect.DeepEqual(top, want) {
+		t.Errorf("%s = %v, want %v", TopProcessProcessor, top, want)
 	}
 }
 
-// The top process processor and the process scraper's mutes come with the
-// process scraper and only with it.
-func TestHostmetricsTopProcess(t *testing.T) {
-	cpu := monitoring.MetricRow{
-		Name: "system.uptime", Area: "system", Unit: "s", Kind: monitoring.KindGauge,
-		Exprs: map[string]string{catalog.CollectorHostmetrics: `max by (entity_id) (system_uptime_seconds{$sel})`},
+// scraperPrefixes maps a stored hostmetrics metric name to the scraper that
+// emits it; longer prefixes first, so the load average is not taken for cpu.
+var scraperPrefixes = []struct{ prefix, scraper string }{
+	{"system_cpu_load_average", "load"},
+	{"system_cpu_", "cpu"},
+	{"system_linux_memory_", "memory"},
+	{"system_memory_", "memory"},
+	{"system_paging_", "paging"},
+	{"system_filesystem_", "filesystem"},
+	{"system_disk_", "disk"},
+	{"system_network_", "network"},
+	{"system_processes_", "processes"},
+	{"system_uptime", "system"},
+	{"process_", "process"},
+}
+
+// optional are the hostmetrics metrics the receiver sends only when asked,
+// by the stored name prefix they come under.
+var optional = map[string]string{
+	"system_cpu_physical_count":     "system.cpu.physical.count",
+	"system_linux_memory_available": "system.linux.memory.available",
+	"system_memory_limit":           "system.memory.limit",
+	"system_memory_linux_shared":    "system.memory.linux.shared",
+	"system_memory_utilization":     "system.memory.utilization",
+	"process_cpu_utilization":       "process.cpu.utilization",
+	"process_memory_utilization":    "process.memory.utilization",
+}
+
+// TestScrapersCoverBindings: every stored hostmetrics metric the storage
+// bindings read is sent by a rendered scraper, and the optional ones are
+// turned on. A field added without its scraper fails here, not as an empty
+// answer.
+func TestScrapersCoverBindings(t *testing.T) {
+	cat, err := catalog.Load()
+	if err != nil {
+		t.Fatal(err)
 	}
-	proc := monitoring.MetricRow{
-		Name: "process.memory.utilization", Area: "process", Unit: "1", Kind: monitoring.KindGauge,
-		Exprs:     map[string]string{catalog.CollectorHostmetrics: `sum by (entity_id) (process_memory_utilization_ratio{$sel})`},
-		Dimension: "x", DimensionName: "x", Enables: []string{"process.memory.utilization"},
+	b, err := promql.LoadBindings(cat)
+	if err != nil {
+		t.Fatal(err)
 	}
-	for name, tc := range map[string]struct {
-		rows        []monitoring.MetricRow
-		withProcess bool
-	}{
-		"no process row": {[]monitoring.MetricRow{cpu}, false},
-		"process row":    {[]monitoring.MetricRow{cpu, proc}, true},
-	} {
-		c, err := catalog.New(tc.rows)
-		if err != nil {
-			t.Fatalf("%s: catalog: %v", name, err)
-		}
-		frag, err := (Hostmetrics{}).Render(vm(), c)
-		if err != nil {
-			t.Fatalf("%s: Render: %v", name, err)
-		}
-		scrapers := frag.Receivers[HostmetricsReceiver].(map[string]any)["scrapers"].(map[string]any)
-		process, hasScraper := scrapers["process"].(map[string]any)
-		top, hasTop := frag.Processors[TopProcessProcessor]
-		if hasScraper != tc.withProcess || hasTop != tc.withProcess {
-			t.Fatalf("%s: process scraper %v, %s %v; want both %v", name, hasScraper, TopProcessProcessor, hasTop, tc.withProcess)
-		}
-		if !tc.withProcess {
-			continue
-		}
-		for _, mute := range processScraperMutes {
-			if process[mute] != true {
-				t.Errorf("%s: %s = %v", name, mute, process[mute])
+	metrics := b.StoredMetrics(cat, monitoring.CollectorHostmetrics)
+	if len(metrics) == 0 {
+		t.Fatal("bindings read no hostmetrics metric")
+	}
+	for _, m := range metrics {
+		scraper := ""
+		for _, p := range scraperPrefixes {
+			if strings.HasPrefix(m, p.prefix) {
+				scraper = p.scraper
+				break
 			}
 		}
-		want := map[string]any{"top_n": TopProcesses, "by": []string{"cpu", "memory"}}
-		if !reflect.DeepEqual(top, want) {
-			t.Errorf("%s: %s = %v, want %v", name, TopProcessProcessor, top, want)
+		enabled, ok := Scrapers[scraper]
+		if scraper == "" || !ok {
+			t.Errorf("%s: no rendered scraper sends it", m)
+			continue
 		}
-	}
-}
-
-func TestScraperOf(t *testing.T) {
-	for name, want := range map[string]string{
-		"system_cpu_load_average_1m_ratio": "load",
-		"system.cpu.load_average.15m":      "load",
-		"system_cpu_time_seconds_total":    "cpu",
-		"system.cpu.physical.count":        "cpu",
-		"system.linux.memory.available":    "memory",
-		"system_memory_usage_bytes":        "memory",
-		"system_paging_operations_total":   "paging",
-		"system_filesystem_usage_bytes":    "filesystem",
-		"system_disk_io_bytes_total":       "disk",
-		"system_network_io_bytes_total":    "network",
-		"system_processes_count":           "processes",
-		"system_uptime_seconds":            "system",
-		"process.cpu.utilization":          "process",
-		"process_cpu_utilization_ratio":    "process",
-	} {
-		got, err := scraperOf(name)
-		if err != nil || got != want {
-			t.Errorf("scraperOf(%q) = %q, %v; want %q", name, got, err, want)
+		for prefix, otel := range optional {
+			if strings.HasPrefix(m, prefix) && !slices.Contains(enabled, otel) {
+				t.Errorf("%s: scraper %s does not turn on %s", m, scraper, otel)
+			}
 		}
 	}
 }
@@ -221,7 +214,7 @@ type fixedKind struct{ frag monitoring.ConfigFragment }
 func (fixedKind) Name() string                     { return "fixed" }
 func (fixedKind) Path() monitoring.Path            { return monitoring.PathAgent }
 func (fixedKind) AppliesTo(monitoring.Target) bool { return true }
-func (k fixedKind) Render(monitoring.Target, monitoring.MetricCatalog) (monitoring.ConfigFragment, error) {
+func (k fixedKind) Render(monitoring.Target) (monitoring.ConfigFragment, error) {
 	return k.frag, nil
 }
 func (fixedKind) Health(context.Context, monitoring.Target) (monitoring.CollectorHealth, error) {
@@ -237,7 +230,7 @@ func gpuVM() monitoring.Target {
 // TestRenderGPUSnapshot is a VM with GPUs: the NVIDIA GPU receiver joins
 // hostmetrics in the one metrics pipeline.
 func TestRenderGPUSnapshot(t *testing.T) {
-	got, err := Render(gpuVM(), kinds, builtin(t), endpoint, Options{})
+	got, err := Render(gpuVM(), kinds, endpoint, Options{})
 	if err != nil {
 		t.Fatalf("Render: %v", err)
 	}
@@ -275,7 +268,7 @@ func amdGPUVM() monitoring.Target {
 // TestRenderAMDGPUSnapshot is a VM with an AMD GPU: the AMD GPU receiver,
 // not the NVIDIA one, joins hostmetrics.
 func TestRenderAMDGPUSnapshot(t *testing.T) {
-	got, err := Render(amdGPUVM(), kinds, builtin(t), endpoint, Options{})
+	got, err := Render(amdGPUVM(), kinds, endpoint, Options{})
 	if err != nil {
 		t.Fatalf("Render: %v", err)
 	}
@@ -311,14 +304,14 @@ func TestAMDGPUAppliesTo(t *testing.T) {
 // TestRenderTelemetry: the collector's own metrics are off by default, so it
 // opens no port; a port turns them on, on localhost.
 func TestRenderTelemetry(t *testing.T) {
-	off, err := Render(vm(), kinds, builtin(t), endpoint, Options{})
+	off, err := Render(vm(), kinds, endpoint, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(string(off), "level: none") || strings.Contains(string(off), "port:") {
 		t.Errorf("default telemetry:\n%s", off)
 	}
-	on, err := Render(vm(), kinds, builtin(t), endpoint, Options{TelemetryPort: 18889})
+	on, err := Render(vm(), kinds, endpoint, Options{TelemetryPort: 18889})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -338,7 +331,7 @@ var failover = []monitoring.Endpoint{
 // exporter per endpoint with its queue and retries off, a pipeline per
 // priority, and the failover connector between them and the metrics pipeline.
 func TestRenderFailover(t *testing.T) {
-	got, err := Render(vm(), kinds, builtin(t), failover, Options{})
+	got, err := Render(vm(), kinds, failover, Options{})
 	if err != nil {
 		t.Fatalf("Render: %v", err)
 	}
@@ -349,12 +342,12 @@ func TestRenderFailover(t *testing.T) {
 // exporter per endpoint with its own queue and retries, all of them in the
 // metrics pipeline, and no failover connector. An unknown mode is an error.
 func TestRenderWriteAll(t *testing.T) {
-	got, err := Render(vm(), kinds, builtin(t), failover, Options{WriteMode: WriteAll})
+	got, err := Render(vm(), kinds, failover, Options{WriteMode: WriteAll})
 	if err != nil {
 		t.Fatalf("Render: %v", err)
 	}
 	checkGolden(t, "vm-write-all.golden.yaml", got)
-	if _, err := Render(vm(), kinds, builtin(t), failover, Options{WriteMode: "round-robin"}); err == nil {
+	if _, err := Render(vm(), kinds, failover, Options{WriteMode: "round-robin"}); err == nil {
 		t.Error("an unknown write mode rendered")
 	}
 }
@@ -368,7 +361,7 @@ func TestRenderWriteAccount(t *testing.T) {
 		e.BasicAuth = &monitoring.BasicAuth{Username: "writer", PasswordEnv: WritePasswordEnv}
 		withAuth[i] = e
 	}
-	got, err := Render(vm(), kinds, builtin(t), withAuth, Options{})
+	got, err := Render(vm(), kinds, withAuth, Options{})
 	if err != nil {
 		t.Fatalf("Render: %v", err)
 	}
@@ -376,12 +369,12 @@ func TestRenderWriteAccount(t *testing.T) {
 	if !strings.Contains(string(got), "${env:"+WritePasswordEnv+"}") {
 		t.Error("the password is not taken from the environment")
 	}
-	single, err := Render(vm(), kinds, builtin(t), withAuth[:1], Options{})
+	single, err := Render(vm(), kinds, withAuth[:1], Options{})
 	if err != nil || !strings.Contains(string(single), "authenticator: "+ExtensionBasicAuth+"\n") {
 		t.Errorf("single endpoint with an account = %v\n%s", err, single)
 	}
 	bad := []monitoring.Endpoint{{URL: "http://vmauth:8427/opentelemetry/v1/metrics", BasicAuth: &monitoring.BasicAuth{Username: "writer"}}}
-	if _, err := Render(vm(), kinds, builtin(t), bad, Options{}); err == nil {
+	if _, err := Render(vm(), kinds, bad, Options{}); err == nil {
 		t.Error("an account without a password variable rendered")
 	}
 }
@@ -435,7 +428,7 @@ func TestRenderDiskQueue(t *testing.T) {
 		"two all":       {failover, WriteAll, "", e(0, 1), nil, DefaultStorageDir},
 		"three all dir": {three, WriteAll, "/srv/queue", e(0, 1, 2), nil, "/srv/queue"},
 	} {
-		out, err := Render(vm(), kinds, builtin(t), tc.endpoints, Options{StorageDir: tc.dir, WriteMode: tc.mode})
+		out, err := Render(vm(), kinds, tc.endpoints, Options{StorageDir: tc.dir, WriteMode: tc.mode})
 		if err != nil {
 			t.Fatalf("%s: Render: %v", name, err)
 		}
@@ -486,7 +479,7 @@ func TestRenderWriteModeKeepsSources(t *testing.T) {
 		} `yaml:"service"`
 	}
 	render := func(endpoints []monitoring.Endpoint, mode WriteMode) sources {
-		out, err := Render(gpuVM(), kinds, builtin(t), endpoints, Options{WriteMode: mode})
+		out, err := Render(gpuVM(), kinds, endpoints, Options{WriteMode: mode})
 		if err != nil {
 			t.Fatalf("Render %s: %v", mode, err)
 		}
@@ -550,7 +543,7 @@ func TestRenderLogsTracesSnapshot(t *testing.T) {
 		"vm-logs-traces-write-all.golden.yaml": {vm(), failover, Options{WriteMode: WriteAll, LogsEndpoints: twoLogs, TracesEndpoints: twoTraces}},
 		"windows-logs-traces.golden.yaml":      {windows, endpoint, Options{LogsEndpoints: logsEndpoint, TracesEndpoints: tracesEndpoint}},
 	} {
-		got, err := Render(tc.target, kinds, builtin(t), tc.endpoints, tc.opts)
+		got, err := Render(tc.target, kinds, tc.endpoints, tc.opts)
 		if err != nil {
 			t.Fatalf("%s: Render: %v", golden, err)
 		}
@@ -592,7 +585,7 @@ func TestRenderSignals(t *testing.T) {
 		"both":         {vm(), Options{LogsEndpoints: logsEndpoint, TracesEndpoints: tracesEndpoint, StorageDir: "/srv/q"}, true, true},
 		"windows":      {windows, Options{LogsEndpoints: logsEndpoint, TracesEndpoints: tracesEndpoint}, false, true},
 	} {
-		out, err := Render(tc.target, kinds, builtin(t), endpoint, tc.opts)
+		out, err := Render(tc.target, kinds, endpoint, tc.opts)
 		if err != nil {
 			t.Fatalf("%s: Render: %v", name, err)
 		}
@@ -661,7 +654,7 @@ func TestRenderSignals(t *testing.T) {
 // connector. Each signal's queues stay in its own file storage extension.
 func TestRenderSignalsWriteMode(t *testing.T) {
 	for _, mode := range []WriteMode{WriteFailover, WriteAll} {
-		out, err := Render(vm(), kinds, builtin(t), failover, Options{WriteMode: mode, LogsEndpoints: twoLogs, TracesEndpoints: twoTraces})
+		out, err := Render(vm(), kinds, failover, Options{WriteMode: mode, LogsEndpoints: twoLogs, TracesEndpoints: twoTraces})
 		if err != nil {
 			t.Fatalf("%s: Render: %v", mode, err)
 		}
@@ -723,7 +716,7 @@ func TestRenderSignalsAccount(t *testing.T) {
 		}
 		return out
 	}
-	out, err := Render(vm(), kinds, builtin(t), signed(endpoint), Options{LogsEndpoints: signed(twoLogs), TracesEndpoints: signed(tracesEndpoint)})
+	out, err := Render(vm(), kinds, signed(endpoint), Options{LogsEndpoints: signed(twoLogs), TracesEndpoints: signed(tracesEndpoint)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -760,7 +753,7 @@ func TestRenderSignalRejects(t *testing.T) {
 		"otlp receiver clashes": {[]monitoring.CollectorKind{Hostmetrics{}, otlpKind}, Options{TracesEndpoints: tracesEndpoint}},
 		"logs unknown mode":     {kinds, Options{LogsEndpoints: twoLogs, WriteMode: "round-robin"}},
 	} {
-		if _, err := Render(vm(), tc.kinds, builtin(t), endpoint, tc.opts); err == nil {
+		if _, err := Render(vm(), tc.kinds, endpoint, tc.opts); err == nil {
 			t.Errorf("%s: Render succeeded", name)
 		}
 	}
@@ -791,7 +784,7 @@ func withAccess(in []monitoring.Endpoint, access monitoring.Endpoint) []monitori
 // private CA given inline.
 func TestRenderBearerCASnapshot(t *testing.T) {
 	access := monitoring.Endpoint{BearerTokenEnv: WriteTokenEnv, TLS: &monitoring.EndpointTLS{CAPEM: writeCA(t)}}
-	got, err := Render(vm(), kinds, builtin(t), withAccess(failover, access), Options{
+	got, err := Render(vm(), kinds, withAccess(failover, access), Options{
 		LogsEndpoints:   withAccess(twoLogs, access),
 		TracesEndpoints: withAccess(twoTraces, access),
 	})
@@ -825,7 +818,7 @@ func TestRenderBearerTLS(t *testing.T) {
 					metrics, logs, traces = failover, twoLogs, twoTraces
 					suffixes = []string{"0", "1"}
 				}
-				out, err := Render(vm(), kinds, builtin(t), withAccess(metrics, tc.access), Options{
+				out, err := Render(vm(), kinds, withAccess(metrics, tc.access), Options{
 					WriteMode:       mode,
 					LogsEndpoints:   withAccess(logs, tc.access),
 					TracesEndpoints: withAccess(traces, tc.access),
@@ -886,7 +879,7 @@ func TestRenderWriteAccountTLS(t *testing.T) {
 		BasicAuth: &monitoring.BasicAuth{Username: "writer", PasswordEnv: WritePasswordEnv},
 		TLS:       &monitoring.EndpointTLS{CAPEM: ca},
 	}
-	out, err := Render(vm(), kinds, builtin(t), withAccess(endpoint, account), Options{})
+	out, err := Render(vm(), kinds, withAccess(endpoint, account), Options{})
 	if err != nil {
 		t.Fatalf("Render: %v", err)
 	}
@@ -910,7 +903,7 @@ func TestRenderWriteAccountTLS(t *testing.T) {
 		"logs":    {endpoint, Options{LogsEndpoints: withAccess(logsEndpoint, both)}},
 		"traces":  {endpoint, Options{TracesEndpoints: withAccess(twoTraces, both), WriteMode: WriteAll}},
 	} {
-		if _, err := Render(vm(), kinds, builtin(t), tc.metrics, tc.opts); err == nil {
+		if _, err := Render(vm(), kinds, tc.metrics, tc.opts); err == nil {
 			t.Errorf("%s: an endpoint with both an account and a bearer token rendered", name)
 		}
 	}

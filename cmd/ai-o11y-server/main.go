@@ -20,12 +20,12 @@ import (
 	"github.com/cloud-barista/ai-o11y/internal/config"
 	"github.com/cloud-barista/ai-o11y/internal/monitoring"
 	"github.com/cloud-barista/ai-o11y/internal/monitoring/backend/promapi"
+	"github.com/cloud-barista/ai-o11y/internal/monitoring/backend/promql"
 	"github.com/cloud-barista/ai-o11y/internal/monitoring/backend/thanos"
 	"github.com/cloud-barista/ai-o11y/internal/monitoring/backend/victoria"
 	"github.com/cloud-barista/ai-o11y/internal/monitoring/catalog"
 	"github.com/cloud-barista/ai-o11y/internal/monitoring/collector"
 	"github.com/cloud-barista/ai-o11y/internal/monitoring/mapping"
-	"github.com/cloud-barista/ai-o11y/internal/monitoring/query"
 	"github.com/cloud-barista/ai-o11y/internal/monitoring/source/tumblebug"
 	"github.com/cloud-barista/ai-o11y/internal/rest"
 )
@@ -121,7 +121,7 @@ func newTargetSources(cfg *config.Config) (*monitoring.Registry[monitoring.Targe
 // the target table needs the database, syncing it also the management
 // platform, and queries and collector configuration the metrics backend.
 func newDeps(cfg *config.Config, sources *monitoring.Registry[monitoring.TargetSource]) (rest.Deps, error) {
-	cat, err := catalog.New(catalog.Builtin())
+	cat, err := catalog.Load()
 	if err != nil {
 		return rest.Deps{}, fmt.Errorf("built-in metric catalog: %w", err)
 	}
@@ -161,7 +161,7 @@ func newDeps(cfg *config.Config, sources *monitoring.Registry[monitoring.TargetS
 		}
 	}
 
-	b, err := newBackend(cfg, query.PromQL{Catalog: cat}, access)
+	b, err := newBackend(cfg, cat, access)
 	if err != nil {
 		return rest.Deps{}, err
 	}
@@ -175,7 +175,7 @@ func newDeps(cfg *config.Config, sources *monitoring.Registry[monitoring.TargetS
 // write addresses written to as access says (see writeAccess). It returns nil
 // when no query URL is set, leaving queries and collector configuration
 // unavailable.
-func newBackend(cfg *config.Config, renderer query.PromQL, access monitoring.Endpoint) (monitoring.Backend, error) {
+func newBackend(cfg *config.Config, cat monitoring.FieldCatalog, access monitoring.Endpoint) (monitoring.Backend, error) {
 	bc := cfg.Backend
 	if len(bc.QueryURLs) == 0 {
 		log.Warn().Msg("AIO11Y_BACKEND_QUERY_URL is not set: queries and collector configuration are unavailable")
@@ -185,7 +185,7 @@ func newBackend(cfg *config.Config, renderer query.PromQL, access monitoring.End
 		log.Warn().Msg("AIO11Y_BACKEND_WRITE_URL is not set: collector configuration is unavailable")
 	}
 	write := writeEndpoints(bc.WriteURLs, access)
-	limits := query.ChunkLimits{MaxIDs: bc.MaxIDs, MaxConcurrent: bc.MaxConcurrent}
+	limits := promql.ChunkLimits{MaxIDs: bc.MaxIDs, MaxConcurrent: bc.MaxConcurrent}
 	var headers map[string]string
 	switch {
 	case bc.QueryUsername != "":
@@ -202,12 +202,12 @@ func newBackend(cfg *config.Config, renderer query.PromQL, access monitoring.End
 		return victoria.New(victoria.Config{
 			QueryURLs: bc.QueryURLs, Write: write, Timeout: bc.Timeout, ConnectTimeout: bc.ConnectTimeout, Limits: limits, Headers: headers,
 			TLS: tlsCfg, PartialResponse: bc.PartialResponse,
-		}, renderer)
+		}, cat)
 	case config.BackendThanos:
 		return thanos.New(thanos.Config{
 			QueryURLs: bc.QueryURLs, Write: write, Timeout: bc.Timeout, ConnectTimeout: bc.ConnectTimeout, Limits: limits, Headers: headers,
 			TLS: tlsCfg, PartialResponse: bc.PartialResponse,
-		}, renderer)
+		}, cat)
 	default:
 		return nil, fmt.Errorf("unknown metrics backend %q", bc.Provider)
 	}

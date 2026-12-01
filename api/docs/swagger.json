@@ -19,7 +19,7 @@
                         "BearerAuth": []
                     }
                 ],
-                "description": "List the metric catalog: the common fields, named and meant as OpenTelemetry names them, and the fields of one collector's own, each with the attribute that splits it and, for a field no collector provides yet, the reason.",
+                "description": "List the metric catalog: every field the API answers, with its unit, what one value belongs to (a VM or a sub-target such as a disk), where it comes from, and whether the configured storage answers it. Also lists the views a field can be asked for.",
                 "produces": [
                     "application/json"
                 ],
@@ -44,17 +44,14 @@
                 }
             }
         },
-        "/query": {
-            "post": {
+        "/metrics/{field}": {
+            "get": {
                 "security": [
                     {
                         "BearerAuth": []
                     }
                 ],
-                "description": "Query one metric over targets named by id or selected by their attributes, as one value per series or as a graph from start to end. The answer carries the series and the targets they belong to.",
-                "consumes": [
-                    "application/json"
-                ],
+                "description": "Answer one field for a set of targets in one of the fixed views (GET /metrics lists them). Targets are targetId (repeatable) or, without one, every target whose attributes match the select.\u003cattribute\u003e parameters, such as select.provider=aws. With from, to and step the answer is a graph (shape range); without, one value per series (shape instant, or top for the top and bottom views). A sub-target is picked by a parameter named after its kind, such as disk=sda. A field the storage cannot answer gives 422 with supported false and the reason.",
                 "produces": [
                     "application/json"
                 ],
@@ -62,23 +59,73 @@
                     "[Monitoring] Metrics"
                 ],
                 "summary": "Query a metric",
-                "operationId": "PostQuery",
+                "operationId": "GetMetric",
                 "parameters": [
                     {
-                        "description": "Query",
-                        "name": "queryReq",
-                        "in": "body",
-                        "required": true,
-                        "schema": {
-                            "$ref": "#/definitions/model.QueryReq"
-                        }
+                        "type": "string",
+                        "example": "memory.used",
+                        "description": "Field name (see GET /metrics)",
+                        "name": "field",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "enum": [
+                            "default",
+                            "top",
+                            "bottom",
+                            "vm-sum",
+                            "vm-max",
+                            "fleet-avg",
+                            "fleet-sum",
+                            "fleet-max",
+                            "fleet-min"
+                        ],
+                        "type": "string",
+                        "description": "View",
+                        "name": "view",
+                        "in": "query"
+                    },
+                    {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "collectionFormat": "multi",
+                        "description": "Target ids",
+                        "name": "targetId",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Graph start (RFC 3339)",
+                        "name": "from",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Graph end (RFC 3339); alone, the time of the value",
+                        "name": "to",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Graph step, such as 1m",
+                        "name": "step",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "How many series the top and bottom views keep (default 5)",
+                        "name": "n",
+                        "in": "query"
                     }
                 ],
                 "responses": {
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/model.QueryResp"
+                            "$ref": "#/definitions/monitoring.Result"
                         }
                     },
                     "400": {
@@ -94,15 +141,15 @@
                         }
                     },
                     "404": {
-                        "description": "Unknown metric or target",
+                        "description": "Unknown field or target",
                         "schema": {
                             "$ref": "#/definitions/model.SimpleMsg"
                         }
                     },
                     "422": {
-                        "description": "Metric is not supported",
+                        "description": "The storage cannot answer the field",
                         "schema": {
-                            "$ref": "#/definitions/model.SimpleMsg"
+                            "$ref": "#/definitions/monitoring.Result"
                         }
                     },
                     "500": {
@@ -580,51 +627,99 @@
                     }
                 }
             }
-        }
-    },
-    "definitions": {
-        "model.AttributeInfo": {
-            "type": "object",
-            "properties": {
-                "name": {
-                    "type": "string",
-                    "example": "cpu.mode"
-                },
-                "values": {
-                    "type": "array",
-                    "items": {
-                        "type": "string"
+        },
+        "/targets/{targetId}/subtargets": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "List the sub-targets of one kind the storage holds for a target, such as its disks, so a view can be asked for one of them (GET /metrics/{field}?disk=sda).",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "[Monitoring] Metrics"
+                ],
+                "summary": "List a target's sub-targets",
+                "operationId": "GetTargetSubTargets",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Target id (CB-Tumblebug node Uid)",
+                        "name": "targetId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "enum": [
+                            "disk",
+                            "mount",
+                            "interface",
+                            "gpu",
+                            "mig",
+                            "process"
+                        ],
+                        "type": "string",
+                        "description": "Sub-target kind",
+                        "name": "kind",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/model.SubTargetListResp"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/model.SimpleMsg"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or wrong bearer token",
+                        "schema": {
+                            "$ref": "#/definitions/model.SimpleMsg"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/model.SimpleMsg"
+                        }
+                    },
+                    "502": {
+                        "description": "The metrics backend did not answer",
+                        "schema": {
+                            "$ref": "#/definitions/model.SimpleMsg"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/model.SimpleMsg"
+                        }
                     }
                 }
             }
-        },
+        }
+    },
+    "definitions": {
         "model.MetricInfo": {
             "type": "object",
             "properties": {
                 "area": {
                     "type": "string",
-                    "example": "cpu"
-                },
-                "attribute": {
-                    "description": "Attribute splits the field: a query names it in where or splitBy.",
-                    "allOf": [
-                        {
-                            "$ref": "#/definitions/model.AttributeInfo"
-                        }
-                    ]
+                    "example": "memory"
                 },
                 "description": {
                     "type": "string",
-                    "example": "Share of CPU time in each cpu.mode. Without one, the share not idle."
-                },
-                "dimension": {
-                    "description": "Dimension is the attribute that splits the field within a target, such\nas system.device.name; within collapses it.",
-                    "type": "string",
-                    "example": ""
-                },
-                "gap": {
-                    "type": "string",
-                    "example": ""
+                    "example": "Memory in the used state."
                 },
                 "kind": {
                     "type": "string",
@@ -633,35 +728,42 @@
                         "rate",
                         "info"
                     ],
-                    "example": "rate"
+                    "example": "gauge"
                 },
                 "name": {
                     "type": "string",
-                    "example": "system.cpu.utilization"
+                    "example": "memory.used"
+                },
+                "reason": {
+                    "type": "string",
+                    "example": ""
                 },
                 "requires": {
-                    "description": "Requires lists what a target needs to have the field, such as \"os:linux\".",
                     "type": "array",
                     "items": {
                         "type": "string"
                     }
                 },
-                "schema": {
-                    "description": "Schema is empty for a common field and names the collector otherwise.",
+                "source": {
                     "type": "string",
-                    "example": ""
+                    "example": "hostmetrics system.memory.usage state=used"
                 },
                 "supported": {
-                    "description": "Supported is false when no collector provides the field yet; Gap says why.",
+                    "description": "Supported is false when the configured storage cannot answer the field;\nReason says why.",
                     "type": "boolean",
                     "example": true
                 },
-                "unit": {
+                "target": {
+                    "description": "Target is what one value belongs to: vm, or a sub-target of it (disk,\nmount, interface, gpu, mig, process).",
                     "type": "string",
-                    "example": "1"
+                    "example": "vm"
+                },
+                "unit": {
+                    "description": "Unit is the OpenTelemetry unit notation, such as By or 1 (a share).",
+                    "type": "string",
+                    "example": "By"
                 },
                 "zeroFill": {
-                    "description": "ZeroFill is true when a query can take a missing value as 0 (fillZero).",
                     "type": "boolean",
                     "example": false
                 }
@@ -675,135 +777,11 @@
                     "items": {
                         "$ref": "#/definitions/model.MetricInfo"
                     }
-                }
-            }
-        },
-        "model.PointInfo": {
-            "type": "object",
-            "properties": {
-                "t": {
-                    "type": "string"
                 },
-                "v": {
-                    "type": "number"
-                }
-            }
-        },
-        "model.QueryReq": {
-            "type": "object",
-            "properties": {
-                "across": {
-                    "description": "Across combines the targets with fn, keeping the groupBy attributes.",
-                    "type": "string",
-                    "example": ""
-                },
-                "end": {
-                    "type": "string"
-                },
-                "fillZero": {
-                    "description": "FillZero takes a missing value as 0 for a metric whose collector does\nnot send zeros (MetricInfo.zeroFill), for targets otherwise reporting.",
-                    "type": "boolean",
-                    "example": false
-                },
-                "groupBy": {
+                "views": {
                     "type": "array",
                     "items": {
-                        "type": "string"
-                    }
-                },
-                "metric": {
-                    "description": "Metric and Schema name the catalog field (see GET /metrics); Schema is\nempty for a common field.",
-                    "type": "string",
-                    "example": "system.cpu.utilization"
-                },
-                "schema": {
-                    "type": "string",
-                    "example": ""
-                },
-                "selector": {
-                    "type": "object",
-                    "additionalProperties": {
-                        "type": "string"
-                    }
-                },
-                "splitBy": {
-                    "type": "array",
-                    "items": {
-                        "type": "string"
-                    }
-                },
-                "start": {
-                    "type": "string"
-                },
-                "step": {
-                    "description": "Step makes a graph from start to end; empty asks for one value at end\n(now when end is empty).",
-                    "type": "string",
-                    "example": "1m"
-                },
-                "targetIds": {
-                    "type": "array",
-                    "items": {
-                        "type": "string"
-                    }
-                },
-                "topK": {
-                    "$ref": "#/definitions/model.TopKReq"
-                },
-                "where": {
-                    "description": "Where keeps the value of the field's attribute, such as\n{\"cpu.mode\": \"user\"}; SplitBy gives one series per value of it, such as\n[\"cpu.mode\"]. Without either the field answers its default value.",
-                    "type": "object",
-                    "additionalProperties": {
-                        "type": "string"
-                    }
-                },
-                "windowFn": {
-                    "description": "Window aggregates each series over the last windowRange with\nwindowFn: avg, min, max, sum, count or last.",
-                    "type": "string",
-                    "example": ""
-                },
-                "windowRange": {
-                    "type": "string",
-                    "example": ""
-                },
-                "within": {
-                    "description": "Within collapses the field's dimension (devices, mount points) inside\neach target with fn: avg, min, max, sum or count.",
-                    "type": "string",
-                    "example": ""
-                }
-            }
-        },
-        "model.QueryResp": {
-            "type": "object",
-            "properties": {
-                "series": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/model.SeriesInfo"
-                    }
-                },
-                "targets": {
-                    "description": "Targets describes, by id, the targets the series carry an entity_id of.",
-                    "type": "object",
-                    "additionalProperties": {
-                        "$ref": "#/definitions/model.TargetInfo"
-                    }
-                }
-            }
-        },
-        "model.SeriesInfo": {
-            "type": "object",
-            "properties": {
-                "labels": {
-                    "description": "Labels are entity_id and the attributes the series is split by, by\ntheir OpenTelemetry names.",
-                    "type": "object",
-                    "additionalProperties": {
-                        "type": "string"
-                    }
-                },
-                "points": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/model.PointInfo"
+                        "$ref": "#/definitions/model.ViewInfo"
                     }
                 }
             }
@@ -814,6 +792,25 @@
                 "message": {
                     "type": "string",
                     "example": "Service is ready"
+                }
+            }
+        },
+        "model.SubTargetListResp": {
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "type": "string",
+                    "example": "disk"
+                },
+                "targetId": {
+                    "type": "string",
+                    "example": "d44ikdomt0tac4ejrmmg"
+                },
+                "values": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
                 }
             }
         },
@@ -878,24 +875,13 @@
             "properties": {
                 "area": {
                     "type": "string",
-                    "example": "cpu"
-                },
-                "attribute": {
-                    "$ref": "#/definitions/model.AttributeInfo"
-                },
-                "dimension": {
-                    "type": "string",
-                    "example": ""
+                    "example": "memory"
                 },
                 "name": {
                     "type": "string",
-                    "example": "system.cpu.utilization"
+                    "example": "memory.used"
                 },
                 "reason": {
-                    "type": "string",
-                    "example": ""
-                },
-                "schema": {
                     "type": "string",
                     "example": ""
                 },
@@ -904,9 +890,13 @@
                     "type": "boolean",
                     "example": true
                 },
+                "target": {
+                    "type": "string",
+                    "example": "vm"
+                },
                 "unit": {
                     "type": "string",
-                    "example": "1"
+                    "example": "By"
                 }
             }
         },
@@ -1024,22 +1014,111 @@
                 }
             }
         },
-        "model.TopKReq": {
+        "model.ViewInfo": {
             "type": "object",
             "properties": {
-                "desc": {
+                "description": {
+                    "type": "string",
+                    "example": "Sub-targets added up per VM, such as every disk of a VM"
+                },
+                "name": {
+                    "type": "string",
+                    "example": "vm-sum"
+                },
+                "subTargetsOnly": {
+                    "description": "SubTargetsOnly views apply only to a field with a sub-target.",
+                    "type": "boolean",
+                    "example": true
+                }
+            }
+        },
+        "monitoring.Result": {
+            "type": "object",
+            "properties": {
+                "metric": {
+                    "type": "string",
+                    "example": "disk.io.read"
+                },
+                "partial": {
+                    "description": "Partial is true when the storage answered with only some of its stores.",
+                    "type": "boolean",
+                    "example": false
+                },
+                "reason": {
+                    "type": "string",
+                    "example": ""
+                },
+                "series": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/monitoring.ResultSeries"
+                    }
+                },
+                "shape": {
+                    "enum": [
+                        "range",
+                        "instant",
+                        "top"
+                    ],
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/monitoring.Shape"
+                        }
+                    ],
+                    "example": "range"
+                },
+                "supported": {
+                    "description": "Supported is false when the field cannot be answered; Reason says why\nand the result has no series.",
                     "type": "boolean",
                     "example": true
                 },
-                "n": {
-                    "type": "integer",
-                    "example": 5
+                "timestamps": {
+                    "description": "Timestamps are the points of a range result, in Unix seconds; every\nseries has one value per timestamp.",
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
                 },
-                "perLabel": {
+                "unit": {
                     "type": "string",
-                    "example": ""
+                    "example": "By/s"
                 }
             }
+        },
+        "monitoring.ResultSeries": {
+            "type": "object",
+            "properties": {
+                "target": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
+                "value": {
+                    "description": "Value is an instant or top result's value; null when it is not a number.",
+                    "type": "number"
+                },
+                "values": {
+                    "description": "Values are a range result's values, null where the series has no point.",
+                    "type": "array",
+                    "items": {
+                        "type": "number"
+                    }
+                }
+            }
+        },
+        "monitoring.Shape": {
+            "type": "string",
+            "enum": [
+                "range",
+                "instant",
+                "top"
+            ],
+            "x-enum-varnames": [
+                "ShapeRange",
+                "ShapeInstant",
+                "ShapeTop"
+            ]
         }
     },
     "securityDefinitions": {

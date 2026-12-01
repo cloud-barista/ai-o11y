@@ -1,0 +1,56 @@
+# yaml-language-server: $schema=./fields.schema.json
+# paging fields. Format and allowed values: fields.schema.json; see README.md.
+- name: paging.used
+  area: paging
+  unit: "By"
+  kind: gauge
+  zero_fill: true
+  description: "Swap space in the used state."
+  source: "hostmetrics system.paging.usage state=used"
+- name: paging.free
+  area: paging
+  unit: "By"
+  kind: gauge
+  zero_fill: true
+  description: "Swap space in the free state."
+  source: "hostmetrics system.paging.usage state=free"
+- name: paging.cached
+  area: paging
+  unit: "By"
+  kind: gauge
+  zero_fill: true
+  description: "Swap space in the cached state."
+  source: "hostmetrics system.paging.usage state=cached"
+- name: paging.utilization
+  area: paging
+  unit: "1"
+  kind: gauge
+  zero_fill: true
+  description: "Share of swap space used."
+  source: "hostmetrics system.paging.usage: state=used / all states"
+- name: paging.utilization.free
+  area: paging
+  unit: "1"
+  kind: gauge
+  zero_fill: true
+  description: "Share of swap space in the free state."
+  source: "hostmetrics system.paging.usage: state=free / all states"
+- name: paging.utilization.cached
+  area: paging
+  unit: "1"
+  kind: gauge
+  zero_fill: true
+  description: "Share of swap space in the cached state."
+  source: "hostmetrics system.paging.usage: state=cached / all states"
+- name: paging.faults
+  area: paging
+  unit: "{fault}/s"
+  kind: rate
+  description: "Page faults."
+  source: "hostmetrics system.paging.faults"
+- name: paging.operations
+  area: paging
+  unit: "{operation}/s"
+  kind: rate
+  description: "Paging operations."
+  source: "hostmetrics system.paging.operations"

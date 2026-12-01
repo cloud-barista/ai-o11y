@@ -46,8 +46,9 @@ func NewServer(cfg *config.Config, deps Deps) *Server {
 	g.DELETE("/targets/:targetId", h.RestDeleteTarget)
 	g.GET("/targets/:targetId/collectorConfig", h.RestGetTargetCollectorConfig)
 	g.GET("/targets/:targetId/metrics", h.RestGetTargetMetrics)
+	g.GET("/targets/:targetId/subtargets", h.RestGetTargetSubTargets)
 	g.GET("/metrics", h.RestGetAllMetrics)
-	g.POST("/query", h.RestPostQuery)
+	g.GET("/metrics/:field", h.RestGetMetric)
 
 	return &Server{echo: e, port: cfg.Server.Port}
 }

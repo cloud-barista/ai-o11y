@@ -1,66 +1,50 @@
 basePath: /aio11y
 definitions:
-  model.AttributeInfo:
-    properties:
-      name:
-        example: cpu.mode
-        type: string
-      values:
-        items:
-          type: string
-        type: array
-    type: object
   model.MetricInfo:
     properties:
       area:
-        example: cpu
+        example: memory
         type: string
-      attribute:
-        allOf:
-        - $ref: '#/definitions/model.AttributeInfo'
-        description: 'Attribute splits the field: a query names it in where or splitBy.'
       description:
-        example: Share of CPU time in each cpu.mode. Without one, the share not idle.
-        type: string
-      dimension:
-        description: |-
-          Dimension is the attribute that splits the field within a target, such
-          as system.device.name; within collapses it.
-        example: ""
-        type: string
-      gap:
-        example: ""
+        example: Memory in the used state.
         type: string
       kind:
         enum:
         - gauge
         - rate
         - info
-        example: rate
+        example: gauge
         type: string
       name:
-        example: system.cpu.utilization
+        example: memory.used
+        type: string
+      reason:
+        example: ""
         type: string
       requires:
-        description: Requires lists what a target needs to have the field, such as
-          "os:linux".
         items:
           type: string
         type: array
-      schema:
-        description: Schema is empty for a common field and names the collector otherwise.
-        example: ""
+      source:
+        example: hostmetrics system.memory.usage state=used
         type: string
       supported:
-        description: Supported is false when no collector provides the field yet;
-          Gap says why.
+        description: |-
+          Supported is false when the configured storage cannot answer the field;
+          Reason says why.
         example: true
         type: boolean
+      target:
+        description: |-
+          Target is what one value belongs to: vm, or a sub-target of it (disk,
+          mount, interface, gpu, mig, process).
+        example: vm
+        type: string
       unit:
-        example: "1"
+        description: Unit is the OpenTelemetry unit notation, such as By or 1 (a share).
+        example: By
         type: string
       zeroFill:
-        description: ZeroFill is true when a query can take a missing value as 0 (fillZero).
         example: false
         type: boolean
     type: object
@@ -70,112 +54,9 @@ definitions:
         items:
           $ref: '#/definitions/model.MetricInfo'
         type: array
-    type: object
-  model.PointInfo:
-    properties:
-      t:
-        type: string
-      v:
-        type: number
-    type: object
-  model.QueryReq:
-    properties:
-      across:
-        description: Across combines the targets with fn, keeping the groupBy attributes.
-        example: ""
-        type: string
-      end:
-        type: string
-      fillZero:
-        description: |-
-          FillZero takes a missing value as 0 for a metric whose collector does
-          not send zeros (MetricInfo.zeroFill), for targets otherwise reporting.
-        example: false
-        type: boolean
-      groupBy:
+      views:
         items:
-          type: string
-        type: array
-      metric:
-        description: |-
-          Metric and Schema name the catalog field (see GET /metrics); Schema is
-          empty for a common field.
-        example: system.cpu.utilization
-        type: string
-      schema:
-        example: ""
-        type: string
-      selector:
-        additionalProperties:
-          type: string
-        type: object
-      splitBy:
-        items:
-          type: string
-        type: array
-      start:
-        type: string
-      step:
-        description: |-
-          Step makes a graph from start to end; empty asks for one value at end
-          (now when end is empty).
-        example: 1m
-        type: string
-      targetIds:
-        items:
-          type: string
-        type: array
-      topK:
-        $ref: '#/definitions/model.TopKReq'
-      where:
-        additionalProperties:
-          type: string
-        description: |-
-          Where keeps the value of the field's attribute, such as
-          {"cpu.mode": "user"}; SplitBy gives one series per value of it, such as
-          ["cpu.mode"]. Without either the field answers its default value.
-        type: object
-      windowFn:
-        description: |-
-          Window aggregates each series over the last windowRange with
-          windowFn: avg, min, max, sum, count or last.
-        example: ""
-        type: string
-      windowRange:
-        example: ""
-        type: string
-      within:
-        description: |-
-          Within collapses the field's dimension (devices, mount points) inside
-          each target with fn: avg, min, max, sum or count.
-        example: ""
-        type: string
-    type: object
-  model.QueryResp:
-    properties:
-      series:
-        items:
-          $ref: '#/definitions/model.SeriesInfo'
-        type: array
-      targets:
-        additionalProperties:
-          $ref: '#/definitions/model.TargetInfo'
-        description: Targets describes, by id, the targets the series carry an entity_id
-          of.
-        type: object
-    type: object
-  model.SeriesInfo:
-    properties:
-      labels:
-        additionalProperties:
-          type: string
-        description: |-
-          Labels are entity_id and the attributes the series is split by, by
-          their OpenTelemetry names.
-        type: object
-      points:
-        items:
-          $ref: '#/definitions/model.PointInfo'
+          $ref: '#/definitions/model.ViewInfo'
         type: array
     type: object
   model.SimpleMsg:
@@ -183,6 +64,19 @@ definitions:
       message:
         example: Service is ready
         type: string
+    type: object
+  model.SubTargetListResp:
+    properties:
+      kind:
+        example: disk
+        type: string
+      targetId:
+        example: d44ikdomt0tac4ejrmmg
+        type: string
+      values:
+        items:
+          type: string
+        type: array
     type: object
   model.TargetInfo:
     properties:
@@ -230,20 +124,12 @@ definitions:
   model.TargetMetricInfo:
     properties:
       area:
-        example: cpu
-        type: string
-      attribute:
-        $ref: '#/definitions/model.AttributeInfo'
-      dimension:
-        example: ""
+        example: memory
         type: string
       name:
-        example: system.cpu.utilization
+        example: memory.used
         type: string
       reason:
-        example: ""
-        type: string
-      schema:
         example: ""
         type: string
       supported:
@@ -251,8 +137,11 @@ definitions:
           not.
         example: true
         type: boolean
+      target:
+        example: vm
+        type: string
       unit:
-        example: "1"
+        example: By
         type: string
     type: object
   model.TargetMetricListResp:
@@ -341,18 +230,88 @@ definitions:
           type: string
         type: array
     type: object
-  model.TopKReq:
+  model.ViewInfo:
     properties:
-      desc:
+      description:
+        example: Sub-targets added up per VM, such as every disk of a VM
+        type: string
+      name:
+        example: vm-sum
+        type: string
+      subTargetsOnly:
+        description: SubTargetsOnly views apply only to a field with a sub-target.
         example: true
         type: boolean
-      "n":
-        example: 5
-        type: integer
-      perLabel:
+    type: object
+  monitoring.Result:
+    properties:
+      metric:
+        example: disk.io.read
+        type: string
+      partial:
+        description: Partial is true when the storage answered with only some of its
+          stores.
+        example: false
+        type: boolean
+      reason:
         example: ""
         type: string
+      series:
+        items:
+          $ref: '#/definitions/monitoring.ResultSeries'
+        type: array
+      shape:
+        allOf:
+        - $ref: '#/definitions/monitoring.Shape'
+        enum:
+        - range
+        - instant
+        - top
+        example: range
+      supported:
+        description: |-
+          Supported is false when the field cannot be answered; Reason says why
+          and the result has no series.
+        example: true
+        type: boolean
+      timestamps:
+        description: |-
+          Timestamps are the points of a range result, in Unix seconds; every
+          series has one value per timestamp.
+        items:
+          type: integer
+        type: array
+      unit:
+        example: By/s
+        type: string
     type: object
+  monitoring.ResultSeries:
+    properties:
+      target:
+        additionalProperties:
+          type: string
+        type: object
+      value:
+        description: Value is an instant or top result's value; null when it is not
+          a number.
+        type: number
+      values:
+        description: Values are a range result's values, null where the series has
+          no point.
+        items:
+          type: number
+        type: array
+    type: object
+  monitoring.Shape:
+    enum:
+    - range
+    - instant
+    - top
+    type: string
+    x-enum-varnames:
+    - ShapeRange
+    - ShapeInstant
+    - ShapeTop
 info:
   contact: {}
   description: 'Monitoring control plane for AI-MCMP: monitoring targets, collector
@@ -365,10 +324,10 @@ info:
 paths:
   /metrics:
     get:
-      description: 'List the metric catalog: the common fields, named and meant as
-        OpenTelemetry names them, and the fields of one collector''s own, each with
-        the attribute that splits it and, for a field no collector provides yet, the
-        reason.'
+      description: 'List the metric catalog: every field the API answers, with its
+        unit, what one value belongs to (a VM or a sub-target such as a disk), where
+        it comes from, and whether the configured storage answers it. Also lists the
+        views a field can be asked for.'
       operationId: GetAllMetrics
       produces:
       - application/json
@@ -386,28 +345,68 @@ paths:
       summary: List metrics
       tags:
       - '[Monitoring] Metrics'
-  /query:
-    post:
-      consumes:
-      - application/json
-      description: Query one metric over targets named by id or selected by their
-        attributes, as one value per series or as a graph from start to end. The answer
-        carries the series and the targets they belong to.
-      operationId: PostQuery
+  /metrics/{field}:
+    get:
+      description: Answer one field for a set of targets in one of the fixed views
+        (GET /metrics lists them). Targets are targetId (repeatable) or, without one,
+        every target whose attributes match the select.<attribute> parameters, such
+        as select.provider=aws. With from, to and step the answer is a graph (shape
+        range); without, one value per series (shape instant, or top for the top and
+        bottom views). A sub-target is picked by a parameter named after its kind,
+        such as disk=sda. A field the storage cannot answer gives 422 with supported
+        false and the reason.
+      operationId: GetMetric
       parameters:
-      - description: Query
-        in: body
-        name: queryReq
+      - description: Field name (see GET /metrics)
+        example: memory.used
+        in: path
+        name: field
         required: true
-        schema:
-          $ref: '#/definitions/model.QueryReq'
+        type: string
+      - description: View
+        enum:
+        - default
+        - top
+        - bottom
+        - vm-sum
+        - vm-max
+        - fleet-avg
+        - fleet-sum
+        - fleet-max
+        - fleet-min
+        in: query
+        name: view
+        type: string
+      - collectionFormat: multi
+        description: Target ids
+        in: query
+        items:
+          type: string
+        name: targetId
+        type: array
+      - description: Graph start (RFC 3339)
+        in: query
+        name: from
+        type: string
+      - description: Graph end (RFC 3339); alone, the time of the value
+        in: query
+        name: to
+        type: string
+      - description: Graph step, such as 1m
+        in: query
+        name: step
+        type: string
+      - description: How many series the top and bottom views keep (default 5)
+        in: query
+        name: "n"
+        type: integer
       produces:
       - application/json
       responses:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/model.QueryResp'
+            $ref: '#/definitions/monitoring.Result'
         "400":
           description: Bad Request
           schema:
@@ -417,13 +416,13 @@ paths:
           schema:
             $ref: '#/definitions/model.SimpleMsg'
         "404":
-          description: Unknown metric or target
+          description: Unknown field or target
           schema:
             $ref: '#/definitions/model.SimpleMsg'
         "422":
-          description: Metric is not supported
+          description: The storage cannot answer the field
           schema:
-            $ref: '#/definitions/model.SimpleMsg'
+            $ref: '#/definitions/monitoring.Result'
         "500":
           description: Internal Server Error
           schema:
@@ -709,6 +708,61 @@ paths:
       security:
       - BearerAuth: []
       summary: List a target's metrics
+      tags:
+      - '[Monitoring] Metrics'
+  /targets/{targetId}/subtargets:
+    get:
+      description: List the sub-targets of one kind the storage holds for a target,
+        such as its disks, so a view can be asked for one of them (GET /metrics/{field}?disk=sda).
+      operationId: GetTargetSubTargets
+      parameters:
+      - description: Target id (CB-Tumblebug node Uid)
+        in: path
+        name: targetId
+        required: true
+        type: string
+      - description: Sub-target kind
+        enum:
+        - disk
+        - mount
+        - interface
+        - gpu
+        - mig
+        - process
+        in: query
+        name: kind
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.SubTargetListResp'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.SimpleMsg'
+        "401":
+          description: Missing or wrong bearer token
+          schema:
+            $ref: '#/definitions/model.SimpleMsg'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/model.SimpleMsg'
+        "502":
+          description: The metrics backend did not answer
+          schema:
+            $ref: '#/definitions/model.SimpleMsg'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/model.SimpleMsg'
+      security:
+      - BearerAuth: []
+      summary: List a target's sub-targets
       tags:
       - '[Monitoring] Metrics'
   /targets/sync:

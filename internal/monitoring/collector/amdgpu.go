@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/cloud-barista/ai-o11y/internal/monitoring"
-	"github.com/cloud-barista/ai-o11y/internal/monitoring/catalog"
 )
 
 // AMDGPUReceiver is the receiver id of ai-o11y's AMD GPU receiver
@@ -21,7 +20,7 @@ type AMDGPU struct {
 var _ monitoring.CollectorKind = AMDGPU{}
 
 // Name implements monitoring.CollectorKind.
-func (AMDGPU) Name() string { return catalog.CollectorAMDSMI }
+func (AMDGPU) Name() string { return monitoring.CollectorAMDSMI }
 
 // Path implements monitoring.CollectorKind.
 func (AMDGPU) Path() monitoring.Path { return monitoring.PathAgent }
@@ -38,7 +37,7 @@ func (AMDGPU) AppliesTo(t monitoring.Target) bool {
 }
 
 // Render implements monitoring.CollectorKind.
-func (g AMDGPU) Render(monitoring.Target, monitoring.MetricCatalog) (monitoring.ConfigFragment, error) {
+func (g AMDGPU) Render(monitoring.Target) (monitoring.ConfigFragment, error) {
 	interval := g.Interval
 	if interval <= 0 {
 		interval = DefaultInterval
@@ -47,7 +46,7 @@ func (g AMDGPU) Render(monitoring.Target, monitoring.MetricCatalog) (monitoring.
 		Receivers: map[string]any{
 			AMDGPUReceiver: map[string]any{
 				"collection_interval": interval.String(),
-				"source":              catalog.CollectorAMDSMI,
+				"source":              monitoring.CollectorAMDSMI,
 			},
 		},
 	}, nil

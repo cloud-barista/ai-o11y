@@ -2,9 +2,9 @@ package rest
 
 import (
 	"errors"
-	"math"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -14,13 +14,13 @@ import (
 	"github.com/cloud-barista/ai-o11y/internal/model"
 	"github.com/cloud-barista/ai-o11y/internal/monitoring"
 	"github.com/cloud-barista/ai-o11y/internal/monitoring/backend/promapi"
-	"github.com/cloud-barista/ai-o11y/internal/monitoring/query"
+	"github.com/cloud-barista/ai-o11y/internal/monitoring/backend/promql"
 )
 
 // RestGetAllMetrics godoc
 // @ID GetAllMetrics
 // @Summary List metrics
-// @Description List the metric catalog: the common fields, named and meant as OpenTelemetry names them, and the fields of one collector's own, each with the attribute that splits it and, for a field no collector provides yet, the reason.
+// @Description List the metric catalog: every field the API answers, with its unit, what one value belongs to (a VM or a sub-target such as a disk), where it comes from, and whether the configured storage answers it. Also lists the views a field can be asked for.
 // @Tags [Monitoring] Metrics
 // @Produce json
 // @Success 200 {object} model.MetricListResp
@@ -28,23 +28,20 @@ import (
 // @Failure 401 {object} model.SimpleMsg "Missing or wrong bearer token"
 // @Router /metrics [get]
 func (h *handler) RestGetAllMetrics(c echo.Context) error {
-	rows := h.Catalog.Rows()
-	resp := model.MetricListResp{Metrics: make([]model.MetricInfo, 0, len(rows))}
-	for _, r := range rows {
+	fields := h.Catalog.Fields()
+	resp := model.MetricListResp{Metrics: make([]model.MetricInfo, 0, len(fields)), Views: viewInfos()}
+	for _, f := range fields {
+		ok, reason := true, ""
+		if h.Backend != nil {
+			ok, reason = h.Backend.Support(f.Name)
+		}
 		resp.Metrics = append(resp.Metrics, model.MetricInfo{
-			Name: r.Name, Schema: r.Schema, Area: r.Area, Unit: r.Unit, Kind: string(r.Kind),
-			Description: r.Description, Attribute: attributeInfo(r), Dimension: r.DimensionName,
-			Requires: r.Requires, Supported: r.Gap == "", Gap: r.Gap, ZeroFill: len(r.ZeroFill) > 0,
+			Name: f.Name, Area: f.Area, Unit: f.Unit, Kind: string(f.Kind), Target: f.TargetKind(),
+			ZeroFill: f.ZeroFill, Requires: f.Requires, Description: f.Description, Source: f.Source,
+			Supported: ok, Reason: reason,
 		})
 	}
 	return c.JSON(http.StatusOK, resp)
-}
-
-func attributeInfo(r monitoring.MetricRow) *model.AttributeInfo {
-	if r.Attribute == nil {
-		return nil
-	}
-	return &model.AttributeInfo{Name: r.Attribute.Name, Values: r.Attribute.Values}
 }
 
 // RestGetTargetMetrics godoc
@@ -62,6 +59,9 @@ func attributeInfo(r monitoring.MetricRow) *model.AttributeInfo {
 // @Failure 401 {object} model.SimpleMsg "Missing or wrong bearer token"
 // @Router /targets/{targetId}/metrics [get]
 func (h *handler) RestGetTargetMetrics(c echo.Context) error {
+	if h.Backend == nil {
+		return c.JSON(http.StatusServiceUnavailable, msgNoBackend)
+	}
 	t, ok, err := h.lookup(c)
 	if !ok {
 		return err
@@ -72,46 +72,45 @@ func (h *handler) RestGetTargetMetrics(c echo.Context) error {
 			running[k.Name()] = true
 		}
 	}
-	rows := h.Catalog.Rows()
+	fields := h.Catalog.Fields()
 	gpuRead := false
-	for _, r := range rows {
-		if r.Area == "gpu" && providedOn(r, running) {
+	for _, f := range fields {
+		if f.Area == "gpu" && h.providedOn(f, running) {
 			gpuRead = true
 			break
 		}
 	}
-	resp := model.TargetMetricListResp{TargetID: t.EntityID, Metrics: make([]model.TargetMetricInfo, 0, len(rows))}
-	for _, r := range rows {
-		reason := unsupported(r, t, running, gpuRead)
+	resp := model.TargetMetricListResp{TargetID: t.EntityID, Metrics: make([]model.TargetMetricInfo, 0, len(fields))}
+	for _, f := range fields {
+		reason := h.unsupported(f, t, running, gpuRead)
 		resp.Metrics = append(resp.Metrics, model.TargetMetricInfo{
-			Name: r.Name, Schema: r.Schema, Area: r.Area, Unit: r.Unit,
-			Attribute: attributeInfo(r), Dimension: r.DimensionName,
+			Name: f.Name, Area: f.Area, Unit: f.Unit, Target: f.TargetKind(),
 			Supported: reason == "", Reason: reason,
 		})
 	}
 	return c.JSON(http.StatusOK, resp)
 }
 
-// unsupported says why target t does not have the field of row, or "" when it
-// does: no collector provides it yet, none of the collectors provide it on t,
-// or t lacks what it requires. gpuRead says a collector reads some GPU field
-// on t. A GPU is known by its count or by its model alone, as the collectors
-// decide (CB-Tumblebug leaves the count of some specs out).
-func unsupported(r monitoring.MetricRow, t monitoring.Target, running map[string]bool, gpuRead bool) string {
-	if r.Gap != "" {
-		return r.Gap
+// unsupported says why target t does not have field f, or "" when it does:
+// the storage cannot answer it, none of the collectors running on t provide
+// it, or t lacks what it requires. gpuRead says a collector reads some GPU
+// field on t. A GPU is known by its count or by its model alone, as the
+// collectors decide (CB-Tumblebug leaves the count of some specs out).
+func (h *handler) unsupported(f monitoring.Field, t monitoring.Target, running map[string]bool, gpuRead bool) string {
+	if ok, reason := h.Backend.Support(f.Name); !ok {
+		return reason
 	}
-	if !providedOn(r, running) {
+	if !h.providedOn(f, running) {
 		hasGPU := t.GPUCount > 0 || t.GPUModel != ""
 		switch {
-		case r.Area == "gpu" && hasGPU && !gpuRead:
+		case f.Area == "gpu" && hasGPU && !gpuRead:
 			return "The target's GPU model names neither NVIDIA nor AMD, the only GPU vendors read yet"
-		case r.Area == "gpu" && hasGPU:
+		case f.Area == "gpu" && hasGPU:
 			return "The collector for the target's GPU does not provide it"
 		}
 		return "No collector running on this target provides it"
 	}
-	for _, req := range r.Requires {
+	for _, req := range f.Requires {
 		os, isOS := strings.CutPrefix(req, "os:")
 		switch {
 		case isOS && t.OS == "":
@@ -125,9 +124,9 @@ func unsupported(r monitoring.MetricRow, t monitoring.Target, running map[string
 	return ""
 }
 
-// providedOn reports whether one of the running collectors provides row r.
-func providedOn(r monitoring.MetricRow, running map[string]bool) bool {
-	for collector := range r.Exprs {
+// providedOn reports whether one of the running collectors provides field f.
+func (h *handler) providedOn(f monitoring.Field, running map[string]bool) bool {
+	for _, collector := range h.Backend.Providers(f.Name) {
 		if running[collector] {
 			return true
 		}
@@ -135,25 +134,72 @@ func providedOn(r monitoring.MetricRow, running map[string]bool) bool {
 	return false
 }
 
-// RestPostQuery godoc
-// @ID PostQuery
-// @Summary Query a metric
-// @Description Query one metric over targets named by id or selected by their attributes, as one value per series or as a graph from start to end. The answer carries the series and the targets they belong to.
+// RestGetTargetSubTargets godoc
+// @ID GetTargetSubTargets
+// @Summary List a target's sub-targets
+// @Description List the sub-targets of one kind the storage holds for a target, such as its disks, so a view can be asked for one of them (GET /metrics/{field}?disk=sda).
 // @Tags [Monitoring] Metrics
-// @Accept json
 // @Produce json
-// @Param queryReq body model.QueryReq true "Query"
-// @Success 200 {object} model.QueryResp
+// @Param targetId path string true "Target id (CB-Tumblebug node Uid)"
+// @Param kind query string true "Sub-target kind" Enums(disk, mount, interface, gpu, mig, process)
+// @Success 200 {object} model.SubTargetListResp
 // @Failure 400 {object} model.SimpleMsg
-// @Failure 404 {object} model.SimpleMsg "Unknown metric or target"
-// @Failure 422 {object} model.SimpleMsg "Metric is not supported"
+// @Failure 404 {object} model.SimpleMsg
+// @Failure 502 {object} model.SimpleMsg "The metrics backend did not answer"
+// @Failure 503 {object} model.SimpleMsg
+// @Security BearerAuth
+// @Failure 401 {object} model.SimpleMsg "Missing or wrong bearer token"
+// @Router /targets/{targetId}/subtargets [get]
+func (h *handler) RestGetTargetSubTargets(c echo.Context) error {
+	if h.Backend == nil {
+		return c.JSON(http.StatusServiceUnavailable, msgNoBackend)
+	}
+	t, ok, err := h.lookup(c)
+	if !ok {
+		return err
+	}
+	kind := c.QueryParam("kind")
+	if kind == "" || kind == monitoring.TargetVM {
+		return c.JSON(http.StatusBadRequest, model.SimpleMsg{Message: "kind is required: disk, mount, interface, gpu, mig or process"})
+	}
+	values, err := h.Backend.SubTargets(c.Request().Context(), t, kind)
+	switch {
+	case errors.Is(err, promql.ErrInvalidQuery):
+		return c.JSON(http.StatusBadRequest, model.SimpleMsg{Message: "Unknown sub-target kind: " + kind})
+	case err != nil:
+		log.Error().Err(err).Str("targetId", t.EntityID).Str("kind", kind).Msg("Failed to list sub-targets")
+		return c.JSON(http.StatusBadGateway, model.SimpleMsg{Message: "Metrics backend query failed"})
+	}
+	if values == nil {
+		values = []string{}
+	}
+	return c.JSON(http.StatusOK, model.SubTargetListResp{TargetID: t.EntityID, Kind: kind, Values: values})
+}
+
+// RestGetMetric godoc
+// @ID GetMetric
+// @Summary Query a metric
+// @Description Answer one field for a set of targets in one of the fixed views (GET /metrics lists them). Targets are targetId (repeatable) or, without one, every target whose attributes match the select.<attribute> parameters, such as select.provider=aws. With from, to and step the answer is a graph (shape range); without, one value per series (shape instant, or top for the top and bottom views). A sub-target is picked by a parameter named after its kind, such as disk=sda. A field the storage cannot answer gives 422 with supported false and the reason.
+// @Tags [Monitoring] Metrics
+// @Produce json
+// @Param field path string true "Field name (see GET /metrics)" example(memory.used)
+// @Param view query string false "View" Enums(default, top, bottom, vm-sum, vm-max, fleet-avg, fleet-sum, fleet-max, fleet-min)
+// @Param targetId query []string false "Target ids" collectionFormat(multi)
+// @Param from query string false "Graph start (RFC 3339)"
+// @Param to query string false "Graph end (RFC 3339); alone, the time of the value"
+// @Param step query string false "Graph step, such as 1m"
+// @Param n query int false "How many series the top and bottom views keep (default 5)"
+// @Success 200 {object} monitoring.Result
+// @Failure 400 {object} model.SimpleMsg
+// @Failure 404 {object} model.SimpleMsg "Unknown field or target"
+// @Failure 422 {object} monitoring.Result "The storage cannot answer the field"
 // @Failure 500 {object} model.SimpleMsg
 // @Failure 502 {object} model.SimpleMsg "The metrics backend did not answer"
 // @Failure 503 {object} model.SimpleMsg
 // @Security BearerAuth
 // @Failure 401 {object} model.SimpleMsg "Missing or wrong bearer token"
-// @Router /query [post]
-func (h *handler) RestPostQuery(c echo.Context) error {
+// @Router /metrics/{field} [get]
+func (h *handler) RestGetMetric(c echo.Context) error {
 	ctx := c.Request().Context()
 	if h.Backend == nil {
 		return c.JSON(http.StatusServiceUnavailable, msgNoBackend)
@@ -161,34 +207,22 @@ func (h *handler) RestPostQuery(c echo.Context) error {
 	if h.Targets == nil {
 		return c.JSON(http.StatusServiceUnavailable, msgNoStore)
 	}
-	var req model.QueryReq
-	if err := c.Bind(&req); err != nil {
-		return c.JSON(http.StatusBadRequest, model.SimpleMsg{Message: "Malformed request body: check JSON syntax"})
-	}
-	row, err := h.Catalog.Lookup(monitoring.MetricRow{Name: req.Metric, Schema: req.Schema}.ID())
+	f, err := h.Catalog.Lookup(c.Param("field"))
 	if err != nil {
 		return c.JSON(http.StatusNotFound, model.SimpleMsg{Message: "Unknown metric: see GET /metrics"})
 	}
-	if row.Gap != "" {
-		return c.JSON(http.StatusUnprocessableEntity, model.SimpleMsg{Message: "Metric is not supported: " + row.Gap})
+	if ok, reason := h.Backend.Support(f.Name); !ok {
+		return c.JSON(http.StatusUnprocessableEntity, monitoring.Result{Field: f.Name, Unit: f.Unit, Supported: false, Reason: reason})
 	}
-	q, msg := querySpec(req)
+	q, msg := requestOf(f, c)
 	if msg != "" {
 		return c.JSON(http.StatusBadRequest, model.SimpleMsg{Message: msg})
 	}
-	q.Metric = row.ID()
-	if msg := checkAttributes(row, q); msg != "" {
-		return c.JSON(http.StatusBadRequest, model.SimpleMsg{Message: msg})
-	}
-	if q.Within != nil && q.Within.Label == "" {
-		// within names no attribute: the field's dimension is the only one.
-		q.Within.Label = row.DimensionName
-	}
-	q = query.ToSeriesLabels(row, q)
 
+	ids := c.QueryParams()["targetId"]
 	switch {
-	case len(req.TargetIDs) > 0:
-		for _, id := range req.TargetIDs {
+	case len(ids) > 0:
+		for _, id := range ids {
 			t, err := h.Targets.Lookup(ctx, id)
 			if errors.Is(err, monitoring.ErrTargetNotFound) {
 				return c.JSON(http.StatusNotFound, model.SimpleMsg{Message: "Target is not registered: " + id})
@@ -199,119 +233,108 @@ func (h *handler) RestPostQuery(c echo.Context) error {
 			}
 			q.Targets = append(q.Targets, t)
 		}
-	case req.Selector != nil:
-		if q.Targets, err = h.Targets.Select(ctx, req.Selector); err != nil {
+	default:
+		sel := monitoring.Selector{}
+		for k, v := range c.QueryParams() {
+			if attr, ok := strings.CutPrefix(k, "select."); ok && len(v) > 0 {
+				sel[attr] = v[0]
+			}
+		}
+		if len(sel) == 0 {
+			return c.JSON(http.StatusBadRequest, model.SimpleMsg{Message: "targetId or select.<attribute> is required"})
+		}
+		if q.Targets, err = h.Targets.Select(ctx, sel); err != nil {
 			log.Error().Err(err).Msg("Failed to select targets")
 			return c.JSON(http.StatusInternalServerError, model.SimpleMsg{Message: "Target selection failed"})
 		}
-	default:
-		return c.JSON(http.StatusBadRequest, model.SimpleMsg{Message: "targetIds or selector is required; selector {} means every target"})
 	}
 	if len(q.Targets) == 0 {
-		return c.JSON(http.StatusOK, model.QueryResp{Series: []model.SeriesInfo{}, Targets: map[string]model.TargetInfo{}})
+		return c.JSON(http.StatusOK, monitoring.Result{Field: f.Name, Unit: f.Unit, Supported: true, Series: []monitoring.ResultSeries{}})
 	}
 
-	series, err := h.Backend.Query(ctx, q)
+	res, err := h.Backend.Query(ctx, q)
 	if err != nil {
 		var apiErr *promapi.APIError
 		switch {
-		case errors.Is(err, query.ErrInvalidQuery):
-			log.Warn().Err(err).Str("metric", q.Metric).Msg("Query could not be built")
-			return c.JSON(http.StatusBadRequest, model.SimpleMsg{Message: "Query does not fit the metric: check the window, within, groupBy and topK"})
+		case errors.Is(err, promql.ErrInvalidQuery):
+			log.Warn().Err(err).Str("metric", f.Name).Msg("Query could not be built")
+			return c.JSON(http.StatusBadRequest, model.SimpleMsg{Message: "The view does not fit the metric"})
 		case errors.As(err, &apiErr) && apiErr.Type == "bad_data":
-			log.Warn().Err(err).Str("metric", q.Metric).Msg("Metrics backend refused the query")
+			log.Warn().Err(err).Str("metric", f.Name).Msg("Metrics backend refused the query")
 			return c.JSON(http.StatusBadRequest, model.SimpleMsg{Message: "Metrics backend refused the query: narrow the range or widen the step"})
 		default:
-			log.Error().Err(err).Str("metric", q.Metric).Msg("Metrics backend query failed")
+			log.Error().Err(err).Str("metric", f.Name).Msg("Metrics backend query failed")
 			return c.JSON(http.StatusBadGateway, model.SimpleMsg{Message: "Metrics backend query failed"})
 		}
 	}
-	return c.JSON(http.StatusOK, queryResp(row, series, q.Targets))
+	return c.JSON(http.StatusOK, res)
 }
 
-// checkAttributes says what is wrong with the attributes q names, or "".
-func checkAttributes(row monitoring.MetricRow, q monitoring.QuerySpec) string {
-	if len(q.Where) == 0 && len(q.SplitBy) == 0 {
-		return ""
+// requestOf builds the QueryRequest for field f from the view and time
+// parameters of c, without its targets, or says what is wrong with them. A
+// field whose collector leaves zeros out is always filled with 0.
+func requestOf(f monitoring.Field, c echo.Context) (monitoring.QueryRequest, string) {
+	q := monitoring.QueryRequest{Field: f.Name, FillZero: f.ZeroFill}
+	name := c.QueryParam("view")
+	if name == "" {
+		name = "default"
 	}
-	if row.Attribute == nil {
-		return "Metric has no attribute to split by"
+	v, ok := views[name]
+	if !ok {
+		return q, "view takes one of: " + strings.Join(viewNames(), ", ")
 	}
-	for _, a := range q.SplitBy {
-		if a != row.Attribute.Name {
-			return "Metric splits by " + row.Attribute.Name + " only"
+	kinds := monitoring.SubKinds(f.TargetKind())
+	if v.subTargetsOnly && len(kinds) == 0 {
+		return q, "view " + name + " needs a field with sub-targets; " + f.Name + " has one value per VM"
+	}
+	n := defaultTopN
+	if s := c.QueryParam("n"); s != "" {
+		var err error
+		if n, err = strconv.Atoi(s); err != nil || n <= 0 {
+			return q, "n must be a positive number"
 		}
 	}
-	for a, v := range q.Where {
-		if a != row.Attribute.Name {
-			return "Metric splits by " + row.Attribute.Name + " only"
+	for _, kind := range kinds {
+		if value := c.QueryParam(kind); value != "" {
+			if q.Sub == nil {
+				q.Sub = map[string]string{}
+			}
+			q.Sub[kind] = value
 		}
-		if !slices.Contains(row.Attribute.Values, v) {
-			return a + " takes one of: " + strings.Join(row.Attribute.Values, ", ")
+	}
+	for _, kind := range []string{monitoring.TargetDisk, monitoring.TargetMount, monitoring.TargetInterface, monitoring.TargetGPU, monitoring.TargetMIG, monitoring.TargetProcess} {
+		if c.QueryParam(kind) != "" && !slices.Contains(kinds, kind) {
+			return q, f.Name + " is not per " + kind
 		}
 	}
-	return ""
-}
-
-// querySpec turns a request into a QuerySpec without its targets, or returns
-// what is wrong with it.
-func querySpec(req model.QueryReq) (monitoring.QuerySpec, string) {
-	q := monitoring.QuerySpec{
-		Metric: req.Metric, Start: req.Start, End: req.End,
-		Across: monitoring.AggFn(req.Across), GroupBy: req.GroupBy, FillZero: req.FillZero,
-		Where: req.Where, SplitBy: req.SplitBy,
-	}
-	if req.Within != "" {
-		q.Within = &monitoring.Reduce{Fn: monitoring.AggFn(req.Within)}
-	}
-	if req.WindowFn != "" || req.WindowRange != "" {
-		d, err := time.ParseDuration(req.WindowRange)
-		if err != nil || d <= 0 {
-			return q, "windowRange must be a positive duration such as 5m"
+	parse := func(param string) (time.Time, string) {
+		s := c.QueryParam(param)
+		if s == "" {
+			return time.Time{}, ""
 		}
-		q.Window = monitoring.Agg{Fn: monitoring.AggFn(req.WindowFn), Range: d}
+		t, err := time.Parse(time.RFC3339, s)
+		if err != nil {
+			return time.Time{}, param + " must be an RFC 3339 time such as 2026-01-01T00:00:00Z"
+		}
+		return t, ""
 	}
-	if req.Step != "" {
-		d, err := time.ParseDuration(req.Step)
+	var msg string
+	if q.Start, msg = parse("from"); msg != "" {
+		return q, msg
+	}
+	if q.End, msg = parse("to"); msg != "" {
+		return q, msg
+	}
+	if s := c.QueryParam("step"); s != "" {
+		d, err := time.ParseDuration(s)
 		if err != nil || d <= 0 {
 			return q, "step must be a positive duration such as 1m"
 		}
-		if req.Start.IsZero() || req.End.IsZero() || !req.End.After(req.Start) {
-			return q, "a graph needs start before end"
+		if q.Start.IsZero() || q.End.IsZero() || !q.End.After(q.Start) {
+			return q, "a graph needs from before to"
 		}
 		q.Step = d
 	}
-	if req.TopK != nil {
-		if req.TopK.N <= 0 {
-			return q, "topK.n must be positive"
-		}
-		q.TopK = &monitoring.TopK{N: req.TopK.N, Desc: req.TopK.Desc, PerLabel: req.TopK.PerLabel}
-	}
+	v.apply(f, &q, n)
 	return q, ""
-}
-
-func queryResp(row monitoring.MetricRow, series []monitoring.Series, targets monitoring.TargetSet) model.QueryResp {
-	byID := make(map[string]monitoring.Target, len(targets))
-	for _, t := range targets {
-		byID[t.EntityID] = t
-	}
-	resp := model.QueryResp{Series: make([]model.SeriesInfo, 0, len(series)), Targets: map[string]model.TargetInfo{}}
-	for _, s := range series {
-		info := model.SeriesInfo{Labels: query.ToAttributeNames(row, s.Labels), Points: make([]model.PointInfo, 0, len(s.Points))}
-		for _, p := range s.Points {
-			pt := model.PointInfo{T: p.T}
-			if !math.IsNaN(p.V) && !math.IsInf(p.V, 0) {
-				v := p.V
-				pt.V = &v
-			}
-			info.Points = append(info.Points, pt)
-		}
-		resp.Series = append(resp.Series, info)
-		if id := s.Labels[monitoring.LabelEntityID]; id != "" {
-			if t, ok := byID[id]; ok {
-				resp.Targets[id] = targetInfo(t)
-			}
-		}
-	}
-	return resp
 }

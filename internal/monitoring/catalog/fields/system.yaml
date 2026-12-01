@@ -1,0 +1,29 @@
+# yaml-language-server: $schema=./fields.schema.json
+# system fields. Format and allowed values: fields.schema.json; see README.md.
+- name: system.uptime
+  area: system
+  unit: "s"
+  kind: gauge
+  description: "Time since boot."
+  source: "hostmetrics system.uptime"
+- name: system.load_average.1m
+  area: system
+  unit: "{thread}"
+  kind: gauge
+  requires: [os:linux]
+  description: "Load average over 1m."
+  source: "hostmetrics system.cpu.load_average.1m"
+- name: system.load_average.5m
+  area: system
+  unit: "{thread}"
+  kind: gauge
+  requires: [os:linux]
+  description: "Load average over 5m."
+  source: "hostmetrics system.cpu.load_average.5m"
+- name: system.load_average.15m
+  area: system
+  unit: "{thread}"
+  kind: gauge
+  requires: [os:linux]
+  description: "Load average over 15m."
+  source: "hostmetrics system.cpu.load_average.15m"

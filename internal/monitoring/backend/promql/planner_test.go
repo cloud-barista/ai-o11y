@@ -1,4 +1,4 @@
-package query
+package promql
 
 import (
 	"context"
@@ -14,7 +14,6 @@ import (
 	"github.com/prometheus/prometheus/storage"
 
 	"github.com/cloud-barista/ai-o11y/internal/monitoring"
-	"github.com/cloud-barista/ai-o11y/internal/monitoring/catalog"
 )
 
 // engineRunner evaluates queries with the Prometheus engine over test data.
@@ -26,25 +25,27 @@ type engineRunner struct {
 	calls   atomic.Int64
 }
 
-func (r *engineRunner) Instant(ctx context.Context, expr string, at time.Time) ([]monitoring.Series, error) {
+func (r *engineRunner) Instant(ctx context.Context, expr string, at time.Time) (Answer, error) {
 	r.calls.Add(1)
 	if at.IsZero() {
 		at = r.at
 	}
 	q, err := r.engine.NewInstantQuery(ctx, r.storage, nil, expr, at)
 	if err != nil {
-		return nil, err
+		return Answer{}, err
 	}
-	return r.result(q.Exec(ctx))
+	s, err := r.result(q.Exec(ctx))
+	return Answer{Series: s}, err
 }
 
-func (r *engineRunner) Range(ctx context.Context, expr string, start, end time.Time, step time.Duration) ([]monitoring.Series, error) {
+func (r *engineRunner) Range(ctx context.Context, expr string, start, end time.Time, step time.Duration) (Answer, error) {
 	r.calls.Add(1)
 	q, err := r.engine.NewRangeQuery(ctx, r.storage, nil, expr, start, end, step)
 	if err != nil {
-		return nil, err
+		return Answer{}, err
 	}
-	return r.result(q.Exec(ctx))
+	s, err := r.result(q.Exec(ctx))
+	return Answer{Series: s}, err
 }
 
 func (r *engineRunner) result(res *promql.Result) ([]monitoring.Series, error) {
@@ -109,22 +110,6 @@ var (
 	graphStart = graphEnd.Add(-time.Hour)
 )
 
-// testRenderer renders over the built-in catalog plus a GPU-like row with a
-// dimension, since the built-in GPU rows wait for the GPU receiver.
-func testRenderer(t *testing.T) PromQL {
-	t.Helper()
-	rows := append(catalog.Builtin(), monitoring.MetricRow{
-		Name: "test.gpu.utilization", Area: "gpu", Unit: "ratio", Kind: monitoring.KindGauge,
-		Dimension: "uuid", DimensionName: "gpu.uuid",
-		Exprs: map[string]string{catalog.CollectorNvidiaSMI: `max by (entity_id, uuid) (nvidia_smi_utilization_gpu_percent{$sel})`},
-	})
-	c, err := catalog.New(rows)
-	if err != nil {
-		t.Fatalf("catalog: %v", err)
-	}
-	return PromQL{Catalog: c}
-}
-
 func planners(t *testing.T) (whole, chunked Planner, chunkedRunner *engineRunner) {
 	t.Helper()
 	r := testRenderer(t)
@@ -162,24 +147,24 @@ func TestPlannerChunkedEqualsWhole(t *testing.T) {
 	whole, chunked, chunkedRunner := planners(t)
 	hour := monitoring.Agg{Fn: monitoring.AggAvg, Range: time.Hour}
 	fiveMin := monitoring.Agg{Fn: monitoring.AggAvg, Range: 5 * time.Minute}
-	gpuAvg := &monitoring.Reduce{Label: "uuid", Fn: monitoring.AggAvg}
+	gpuAvg := &monitoring.Reduce{Kind: monitoring.TargetGPU, Fn: monitoring.AggAvg}
 
-	cases := map[string]monitoring.QuerySpec{
-		"per target":            {Metric: "system.memory.utilization"},
-		"per target range":      {Metric: "system.cpu.utilization", Window: fiveMin, Step: 5 * time.Minute},
-		"across avg":            {Metric: "system.cpu.utilization", Window: hour, Across: monitoring.AggAvg},
-		"across sum":            {Metric: "system.memory.utilization", Across: monitoring.AggSum},
-		"across min":            {Metric: "system.memory.utilization", Across: monitoring.AggMin},
-		"across max":            {Metric: "system.memory.utilization", Across: monitoring.AggMax},
-		"across count":          {Metric: "test.gpu.utilization", Across: monitoring.AggCount},
-		"across avg range":      {Metric: "test.gpu.utilization", Within: gpuAvg, Window: fiveMin, Step: 5 * time.Minute, Across: monitoring.AggAvg},
-		"across avg group by":   {Metric: "test.gpu.utilization", Across: monitoring.AggAvg, GroupBy: []string{"uuid"}},
-		"top-k":                 {Metric: "system.cpu.utilization", Window: hour, TopK: &monitoring.TopK{N: 3, Desc: true}},
-		"bottom-k":              {Metric: "system.memory.utilization", TopK: &monitoring.TopK{N: 2}},
-		"top-k per label":       {Metric: "test.gpu.utilization", TopK: &monitoring.TopK{N: 1, Desc: true, PerLabel: "entity_id"}},
-		"top-k of groups":       {Metric: "test.gpu.utilization", Across: monitoring.AggMax, GroupBy: []string{"uuid"}, TopK: &monitoring.TopK{N: 1, Desc: true}},
-		"two-stage range top-k": {Metric: "system.cpu.utilization", Window: fiveMin, Step: 5 * time.Minute, TopK: &monitoring.TopK{N: 3, Desc: true}},
-		"two-stage gpu top-k":   {Metric: "test.gpu.utilization", Window: fiveMin, Step: 5 * time.Minute, TopK: &monitoring.TopK{N: 3, Desc: true}},
+	cases := map[string]monitoring.QueryRequest{
+		"per target":            {Field: "memory.utilization"},
+		"per target range":      {Field: "cpu.utilization", Window: fiveMin, Step: 5 * time.Minute},
+		"across avg":            {Field: "cpu.utilization", Window: hour, Across: monitoring.AggAvg},
+		"across sum":            {Field: "memory.utilization", Across: monitoring.AggSum},
+		"across min":            {Field: "memory.utilization", Across: monitoring.AggMin},
+		"across max":            {Field: "memory.utilization", Across: monitoring.AggMax},
+		"across count":          {Field: "gpu.utilization", Across: monitoring.AggCount},
+		"across avg range":      {Field: "gpu.utilization", Within: gpuAvg, Window: fiveMin, Step: 5 * time.Minute, Across: monitoring.AggAvg},
+		"across avg group by":   {Field: "gpu.utilization", Across: monitoring.AggAvg, GroupBy: []string{monitoring.TargetGPU}},
+		"top-k":                 {Field: "cpu.utilization", Window: hour, TopK: &monitoring.TopK{N: 3, Desc: true}},
+		"bottom-k":              {Field: "memory.utilization", TopK: &monitoring.TopK{N: 2}},
+		"top-k per label":       {Field: "gpu.utilization", TopK: &monitoring.TopK{N: 1, Desc: true, PerKind: monitoring.TargetGPU}},
+		"top-k of groups":       {Field: "gpu.utilization", Across: monitoring.AggMax, GroupBy: []string{monitoring.TargetGPU}, TopK: &monitoring.TopK{N: 1, Desc: true}},
+		"two-stage range top-k": {Field: "cpu.utilization", Window: fiveMin, Step: 5 * time.Minute, TopK: &monitoring.TopK{N: 3, Desc: true}},
+		"two-stage gpu top-k":   {Field: "gpu.utilization", Window: fiveMin, Step: 5 * time.Minute, TopK: &monitoring.TopK{N: 3, Desc: true}},
 	}
 	for name, q := range cases {
 		q.Targets = targets(fleet...)
@@ -187,12 +172,14 @@ func TestPlannerChunkedEqualsWhole(t *testing.T) {
 			q.Start, q.End = graphStart, graphEnd
 		}
 		before := chunkedRunner.calls.Load()
-		want, err := whole.Query(context.Background(), q)
+		wantA, err := whole.Query(context.Background(), q)
 		if err != nil {
 			t.Errorf("%s: whole: %v", name, err)
 			continue
 		}
-		got, err := chunked.Query(context.Background(), q)
+		want := wantA.Series
+		gotA, err := chunked.Query(context.Background(), q)
+		got := gotA.Series
 		if err != nil {
 			t.Errorf("%s: chunked: %v", name, err)
 			continue
@@ -211,8 +198,8 @@ func TestPlannerChunkedEqualsWhole(t *testing.T) {
 
 func TestPlannerTwoStagePicksTop(t *testing.T) {
 	whole, _, _ := planners(t)
-	got, err := whole.Query(context.Background(), monitoring.QuerySpec{
-		Metric: "system.cpu.utilization", Targets: targets(fleet...),
+	gotA, err := whole.Query(context.Background(), monitoring.QueryRequest{
+		Field: "cpu.utilization", Targets: targets(fleet...),
 		Window: monitoring.Agg{Fn: monitoring.AggAvg, Range: 5 * time.Minute}, Step: 5 * time.Minute,
 		TopK:  &monitoring.TopK{N: 3, Desc: true},
 		Start: graphStart, End: graphEnd,
@@ -220,6 +207,7 @@ func TestPlannerTwoStagePicksTop(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Query: %v", err)
 	}
+	got := gotA.Series
 	// Busy share grows along the fleet, so the last three are the top.
 	var ids []string
 	for _, s := range got {
@@ -235,21 +223,21 @@ func TestPlannerTwoStagePicksTop(t *testing.T) {
 
 func TestPlannerRejects(t *testing.T) {
 	whole, _, _ := planners(t)
-	for name, q := range map[string]monitoring.QuerySpec{
+	for name, q := range map[string]monitoring.QueryRequest{
 		"two-stage across": {
-			Metric: "system.cpu.utilization", Targets: targets(fleet...), Step: 5 * time.Minute,
+			Field: "cpu.utilization", Targets: targets(fleet...), Step: 5 * time.Minute,
 			Start: graphStart, End: graphEnd,
 			Window: monitoring.Agg{Fn: monitoring.AggAvg, Range: 5 * time.Minute},
-			Across: monitoring.AggAvg, GroupBy: []string{"entity_id"}, TopK: &monitoring.TopK{N: 1},
+			Across: monitoring.AggAvg, GroupBy: []string{monitoring.TargetGPU}, TopK: &monitoring.TopK{N: 1},
 		},
-		"no targets":     {Metric: "system.memory.usage", Across: monitoring.AggAvg},
-		"unknown across": {Metric: "system.memory.usage", Targets: targets(fleet...), Across: "median"},
+		"no targets":     {Field: "memory.used", Across: monitoring.AggAvg},
+		"unknown across": {Field: "memory.used", Targets: targets(fleet...), Across: "median"},
 	} {
 		if _, err := whole.Query(context.Background(), q); err == nil {
 			t.Errorf("%s: Query succeeded", name)
 		}
 	}
-	if _, err := (Planner{Renderer: whole.Renderer}).Query(context.Background(), monitoring.QuerySpec{}); err == nil {
+	if _, err := (Planner{Renderer: whole.Renderer}).Query(context.Background(), monitoring.QueryRequest{}); err == nil {
 		t.Error("planner without a runner succeeded")
 	}
 }
@@ -267,13 +255,13 @@ func TestTopKOfRanksLikePromQL(t *testing.T) {
 		}
 		return strings.Join(out, ",")
 	}
-	if got := ids(topKOf(in, monitoring.TopK{N: 2, Desc: true})); got != "c,d" {
+	if got := ids(topKOf(in, monitoring.TopK{N: 2, Desc: true}, "")); got != "c,d" {
 		t.Errorf("top 2 = %s, want c,d (tie broken by labels)", got)
 	}
-	if got := ids(topKOf(in, monitoring.TopK{N: 2})); got != "a,e" {
+	if got := ids(topKOf(in, monitoring.TopK{N: 2}, "")); got != "a,e" {
 		t.Errorf("bottom 2 = %s, want a,e", got)
 	}
-	if got := ids(topKOf(in, monitoring.TopK{N: 5, Desc: true})); got != "a,b,c,d,e" {
+	if got := ids(topKOf(in, monitoring.TopK{N: 5, Desc: true}, "")); got != "a,b,c,d,e" {
 		t.Errorf("top 5 = %s, want every series with a point, NaN included", got)
 	}
 }
@@ -288,7 +276,7 @@ type shiftingRunner struct {
 	calls int
 }
 
-func (r *shiftingRunner) Instant(ctx context.Context, expr string, at time.Time) ([]monitoring.Series, error) {
+func (r *shiftingRunner) Instant(ctx context.Context, expr string, at time.Time) (Answer, error) {
 	if at.IsZero() {
 		r.calls++
 		at = r.at.Add(time.Duration(r.calls) * time.Second)
@@ -303,12 +291,13 @@ func TestPlannerPinsInstantTime(t *testing.T) {
 	p := Planner{Renderer: testRenderer(t), Limits: ChunkLimits{MaxIDs: 2, MaxConcurrent: 1},
 		Runner: &shiftingRunner{engineRunner: base}, Now: base.now}
 	for _, fn := range []monitoring.AggFn{monitoring.AggSum, monitoring.AggAvg} {
-		got, err := p.Query(context.Background(), monitoring.QuerySpec{
-			Metric: "system.memory.utilization", Targets: targets(fleet...), Across: fn,
+		gotA, err := p.Query(context.Background(), monitoring.QueryRequest{
+			Field: "memory.utilization", Targets: targets(fleet...), Across: fn,
 		})
 		if err != nil {
 			t.Fatalf("%s: %v", fn, err)
 		}
+		got := gotA.Series
 		if len(got) != 1 || len(got[0].Points) != 1 {
 			t.Errorf("%s across %d chunks = %+v, want one point", fn, len(fleet)/2+1, got)
 		}

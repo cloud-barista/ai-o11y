@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/cloud-barista/ai-o11y/internal/monitoring/backend/promql/bindings.schema.json",
+  "title": "Prometheus-family bindings of the metric catalog",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["targets", "fields"],
+  "properties": {
+    "targets": {
+      "description": "The label stored series carry for each sub-target kind.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "disk": {"type": "string", "minLength": 1},
+        "mount": {"type": "string", "minLength": 1},
+        "interface": {"type": "string", "minLength": 1},
+        "gpu": {"type": "string", "minLength": 1},
+        "mig": {"type": "string", "minLength": 1},
+        "process": {"type": "string", "minLength": 1}
+      }
+    },
+    "fields": {
+      "description": "Every catalog field, by name.",
+      "type": "object",
+      "additionalProperties": {
+        "oneOf": [
+          {
+            "description": "One stored metric as it is, summed per VM and sub-target.",
+            "type": "object", "additionalProperties": false,
+            "required": ["type", "collector", "metric"],
+            "properties": {
+              "type": {"const": "single"},
+              "collector": {"description": "The collector whose series these are.", "enum": ["hostmetrics", "nvidia_smi", "amd_smi"]},
+              "metric": {"description": "The stored metric name.", "type": "string", "pattern": "^[a-zA-Z_:][a-zA-Z0-9_:]*$"}
+            }
+          },
+          {
+            "description": "Built by a Go expression in computed_<area>.go.",
+            "type": "object", "additionalProperties": false,
+            "required": ["type"],
+            "properties": {"type": {"const": "computed"}}
+          },
+          {
+            "description": "This storage cannot answer the field.",
+            "type": "object", "additionalProperties": false,
+            "required": ["type", "reason"],
+            "properties": {"type": {"const": "unsupported"}, "reason": {"type": "string", "minLength": 1}}
+          }
+        ]
+      }
+    }
+  }
+}

@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/cloud-barista/ai-o11y/internal/monitoring"
-	"github.com/cloud-barista/ai-o11y/internal/monitoring/catalog"
 )
 
 // NvidiaGPUReceiver is the receiver id of ai-o11y's NVIDIA GPU receiver
@@ -27,7 +26,7 @@ type NvidiaGPU struct {
 var _ monitoring.CollectorKind = NvidiaGPU{}
 
 // Name implements monitoring.CollectorKind.
-func (NvidiaGPU) Name() string { return catalog.CollectorNvidiaSMI }
+func (NvidiaGPU) Name() string { return monitoring.CollectorNvidiaSMI }
 
 // Path implements monitoring.CollectorKind.
 func (NvidiaGPU) Path() monitoring.Path { return monitoring.PathAgent }
@@ -50,7 +49,7 @@ func hasGPU(t monitoring.Target) bool {
 }
 
 // Render implements monitoring.CollectorKind.
-func (g NvidiaGPU) Render(monitoring.Target, monitoring.MetricCatalog) (monitoring.ConfigFragment, error) {
+func (g NvidiaGPU) Render(monitoring.Target) (monitoring.ConfigFragment, error) {
 	interval := g.Interval
 	if interval <= 0 {
 		interval = DefaultInterval
@@ -59,7 +58,7 @@ func (g NvidiaGPU) Render(monitoring.Target, monitoring.MetricCatalog) (monitori
 		Receivers: map[string]any{
 			NvidiaGPUReceiver: map[string]any{
 				"collection_interval": interval.String(),
-				"source":              catalog.CollectorNvidiaSMI,
+				"source":              monitoring.CollectorNvidiaSMI,
 				"xid":                 map[string]any{"enabled": true},
 				"gpm":                 map[string]any{"enabled": true},
 			},

@@ -106,7 +106,7 @@ const WriteTokenEnv = "AIO11Y_WRITE_TOKEN"
 // localhost; each goes to its endpoints by the same rules as the metrics, with
 // disk queues of its own. A Windows target gets no logs pipeline: it has no
 // journal, and its event log is not read yet.
-func Render(t monitoring.Target, kinds []monitoring.CollectorKind, c monitoring.MetricCatalog, endpoints []monitoring.Endpoint, opts Options) ([]byte, error) {
+func Render(t monitoring.Target, kinds []monitoring.CollectorKind, endpoints []monitoring.Endpoint, opts Options) ([]byte, error) {
 	if len(endpoints) == 0 {
 		return nil, errors.New("collector has no endpoint")
 	}
@@ -134,7 +134,7 @@ func Render(t monitoring.Target, kinds []monitoring.CollectorKind, c monitoring.
 		if k.Path() != monitoring.PathAgent || !k.AppliesTo(t) {
 			continue
 		}
-		frag, err := k.Render(t, c)
+		frag, err := k.Render(t)
 		if err != nil {
 			return nil, fmt.Errorf("render target %q: %w", t.EntityID, err)
 		}

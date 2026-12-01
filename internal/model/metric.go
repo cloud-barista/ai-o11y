@@ -1,59 +1,62 @@
 package model
 
-// MetricInfo is one field of the metric catalog.
-//
-// A common field (schema empty) means the same whichever collector provides
-// it; its name and meaning are OpenTelemetry's. A field of one collector's own
-// names that collector in schema and keeps the collector's name.
+// MetricInfo is one field of the metric catalog. Names are ai-o11y's own;
+// source says which collector metric a value comes from.
 type MetricInfo struct {
-	Name string `json:"name" example:"system.cpu.utilization"`
-	// Schema is empty for a common field and names the collector otherwise.
-	Schema      string `json:"schema,omitempty" example:""`
-	Area        string `json:"area" example:"cpu"`
-	Unit        string `json:"unit" example:"1"`
-	Kind        string `json:"kind" enums:"gauge,rate,info" example:"rate"`
-	Description string `json:"description" example:"Share of CPU time in each cpu.mode. Without one, the share not idle."`
-	// Attribute splits the field: a query names it in where or splitBy.
-	Attribute *AttributeInfo `json:"attribute,omitempty"`
-	// Dimension is the attribute that splits the field within a target, such
-	// as system.device.name; within collapses it.
-	Dimension string `json:"dimension,omitempty" example:""`
-	// Requires lists what a target needs to have the field, such as "os:linux".
-	Requires []string `json:"requires,omitempty"`
-	// Supported is false when no collector provides the field yet; Gap says why.
+	Name string `json:"name" example:"memory.used"`
+	Area string `json:"area" example:"memory"`
+	// Unit is the OpenTelemetry unit notation, such as By or 1 (a share).
+	Unit string `json:"unit" example:"By"`
+	Kind string `json:"kind" enums:"gauge,rate,info" example:"gauge"`
+	// Target is what one value belongs to: vm, or a sub-target of it (disk,
+	// mount, interface, gpu, mig, process).
+	Target      string   `json:"target" example:"vm"`
+	ZeroFill    bool     `json:"zeroFill" example:"false"`
+	Requires    []string `json:"requires,omitempty"`
+	Description string   `json:"description" example:"Memory in the used state."`
+	Source      string   `json:"source" example:"hostmetrics system.memory.usage state=used"`
+	// Supported is false when the configured storage cannot answer the field;
+	// Reason says why.
 	Supported bool   `json:"supported" example:"true"`
-	Gap       string `json:"gap,omitempty" example:""`
-	// ZeroFill is true when a query can take a missing value as 0 (fillZero).
-	ZeroFill bool `json:"zeroFill" example:"false"`
+	Reason    string `json:"reason,omitempty" example:""`
 }
 
-// AttributeInfo is an attribute that splits a field.
-type AttributeInfo struct {
-	Name   string   `json:"name" example:"cpu.mode"`
-	Values []string `json:"values"`
-}
-
-// MetricListResp is the catalog listing body.
+// MetricListResp is the catalog listing body, with the views every field can
+// be asked for.
 type MetricListResp struct {
 	Metrics []MetricInfo `json:"metrics"`
+	Views   []ViewInfo   `json:"views"`
+}
+
+// ViewInfo is a fixed way to ask for a field (GET /metrics/{field}?view=).
+type ViewInfo struct {
+	Name        string `json:"name" example:"vm-sum"`
+	Description string `json:"description" example:"Sub-targets added up per VM, such as every disk of a VM"`
+	// SubTargetsOnly views apply only to a field with a sub-target.
+	SubTargetsOnly bool `json:"subTargetsOnly" example:"true"`
 }
 
 // TargetMetricInfo is a catalog field as it stands for one target.
 type TargetMetricInfo struct {
-	Name      string         `json:"name" example:"system.cpu.utilization"`
-	Schema    string         `json:"schema,omitempty" example:""`
-	Area      string         `json:"area" example:"cpu"`
-	Unit      string         `json:"unit" example:"1"`
-	Attribute *AttributeInfo `json:"attribute,omitempty"`
-	Dimension string         `json:"dimension,omitempty" example:""`
+	Name   string `json:"name" example:"memory.used"`
+	Area   string `json:"area" example:"memory"`
+	Unit   string `json:"unit" example:"By"`
+	Target string `json:"target" example:"vm"`
 	// Supported is whether the target has the field; Reason says why not.
 	Supported bool   `json:"supported" example:"true"`
 	Reason    string `json:"reason,omitempty" example:""`
 }
 
-// TargetMetricListResp lists the catalog for one target: the common fields,
-// the fields of the collectors it runs, and what it does not support.
+// TargetMetricListResp lists the catalog for one target.
 type TargetMetricListResp struct {
 	TargetID string             `json:"targetId" example:"d44ikdomt0tac4ejrmmg"`
 	Metrics  []TargetMetricInfo `json:"metrics"`
+}
+
+// SubTargetListResp lists a target's sub-targets of one kind, such as its
+// disks, as the storage holds them.
+type SubTargetListResp struct {
+	TargetID string   `json:"targetId" example:"d44ikdomt0tac4ejrmmg"`
+	Kind     string   `json:"kind" example:"disk"`
+	Values   []string `json:"values"`
 }

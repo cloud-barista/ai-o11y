@@ -8,7 +8,7 @@ package monitoring
 import (
 	"context"
 	"fmt"
-	"strconv"
+
 	"time"
 )
 
@@ -104,137 +104,91 @@ type CollectorHealth struct {
 	Reason string
 }
 
-// CollectorKind turns a target and the catalog into collector configuration.
+// CollectorKind turns a target into collector configuration. What a collector
+// collects is its own fixed list, not the metric catalog's: the catalog says
+// what is answered, the collector what is sent.
 type CollectorKind interface {
-	// Name is the collector key catalog rows use for its expressions, such
-	// as "hostmetrics".
+	// Name is the collector key the storage bindings name a field's source
+	// by, such as "hostmetrics".
 	Name() string
 	Path() Path
 	AppliesTo(t Target) bool
-	Render(t Target, c MetricCatalog) (ConfigFragment, error)
+	Render(t Target) (ConfigFragment, error)
 	Health(ctx context.Context, t Target) (CollectorHealth, error)
 }
 
-// MetricKind says how an expression relates to time, which decides how a query
-// aggregates it over a window.
+// MetricKind says how a field relates to time, which decides how a query
+// aggregates it over a window and whether the storage takes a counter's rate.
 type MetricKind string
 
 const (
 	// KindGauge is a value at an instant; a window aggregates it with the
 	// *_over_time functions.
 	KindGauge MetricKind = "gauge"
-	// KindRate is already an average over a window: the expression takes
-	// $range itself, typically rate() of a counter.
+	// KindRate is a per-second rate of a counter, already an average over the
+	// range its rate is taken over.
 	KindRate MetricKind = "rate"
 	// KindInfo carries its value in labels, with a constant sample value.
 	KindInfo MetricKind = "info"
 )
 
-// Placeholders an expression holds for the query renderer to fill in.
+// Target kinds a field is split by within one VM. TargetVM means one value
+// per VM. The others are sub-targets of a VM, named by these keys in requests
+// and answers; each storage maps a key to the label its series carry.
 const (
-	// PlaceholderSelector stands for the label matchers that pick the
-	// targets, entity_id included. It sits inside braces.
-	PlaceholderSelector = "$sel"
-	// PlaceholderRange stands for the window of a rate expression.
-	PlaceholderRange = "$range"
+	TargetVM        = "vm"
+	TargetDisk      = "disk"
+	TargetMount     = "mount"
+	TargetInterface = "interface"
+	TargetGPU       = "gpu"
+	TargetMIG       = "mig"
+	TargetProcess   = "process"
 )
 
-// MetricRow is one field of the metric catalog: collectors keep their own
-// names, and the catalog says how each field is computed from them.
-//
-//   - A common field (Schema empty) means the same thing whichever collector
-//     provides it; its name and meaning are the OpenTelemetry semantic
-//     conventions', such as system.cpu.utilization.
-//   - A field of one collector's own (Schema set to that collector) has no
-//     OpenTelemetry counterpart, such as hostmetrics' load average; it keeps
-//     the collector's name, and Schema tells why its shape differs.
-type MetricRow struct {
-	// Name is the field's name: the OpenTelemetry metric name for a common
-	// field, the collector's own name otherwise.
-	Name string
-	// Schema is empty for a common field and names the collector for a field
-	// of its own.
-	Schema string
-	// Area groups rows for listing: cpu, memory, paging, disk, filesystem,
+// Field is one entry of the metric catalog: a value the API answers, the same
+// whichever storage holds it. Its name is ai-o11y's own (memory.used); where
+// it comes from is in Description and Source, and how a storage fills it is
+// that storage's own binding.
+type Field struct {
+	// Name is the field's name, such as memory.used or disk.io.read.
+	Name string `json:"name"`
+	// Area groups fields for listing: cpu, memory, paging, disk, filesystem,
 	// network, system, process, gpu.
-	Area        string
-	Unit        string
-	Kind        MetricKind
-	Description string
-	// Exprs maps a collector (such as "hostmetrics") to the PromQL that
-	// computes the field's default value from its series: one series per
-	// entity_id and Dimension. For a field with an Attribute the default
-	// value is the one screens usually show, which Description states, such
-	// as CPU time not idle for system.cpu.utilization.
-	Exprs map[string]string
-	// Attribute, when set, splits the field, such as cpu.mode for
-	// system.cpu.utilization. SplitExprs computes it with one series per
-	// attribute value, in the label named after the attribute itself.
-	Attribute  *Attribute
-	SplitExprs map[string]string
-	// Dimension is the label that splits the field within one target, such as
-	// "device" or "mountpoint"; empty means one series per target.
-	// DimensionName is its OpenTelemetry attribute name, such as
-	// system.device.name, which answers carry.
-	Dimension     string
-	DimensionName string
-	// Requires lists the capabilities a target needs to emit the metric, such
-	// as "os:linux". A target without one reports the
-	// metric as unsupported rather than missing.
-	Requires []string
-	// Enables lists the collector metrics that are off by default and must be
-	// turned on in the collector configuration for Exprs to have data.
-	Enables []string
-	// ZeroFill maps a collector that leaves a series out when its value is
-	// zero to an expression that is 0 for every target that collector is
-	// reporting from. A query with FillZero takes the field as 0 where it is
-	// missing and this is present.
-	ZeroFill map[string]string
-	// Gap says why no collector provides the field yet. A row with a gap has
-	// no expressions; it stays in the catalog so the gap is visible.
-	Gap string
+	Area string `json:"area"`
+	// Unit is the OpenTelemetry unit notation, such as By, 1 or {cpu}.
+	Unit string     `json:"unit"`
+	Kind MetricKind `json:"kind"`
+	// Target is what one value belongs to: a VM, or a sub-target of it such as
+	// a disk. Empty means TargetVM.
+	Target string `json:"target"`
+	// ZeroFill says a query may take a missing value as 0: the collector leaves
+	// the series out when it is zero.
+	ZeroFill bool `json:"zeroFill"`
+	// Requires lists what a target needs to have the field, such as
+	// "os:linux".
+	Requires []string `json:"requires,omitempty"`
+	// Description says what the value means.
+	Description string `json:"description"`
+	// Source says which collector metric the value comes from, for people.
+	Source string `json:"source"`
 }
 
-// ID is how a query names the row: the name of a common field, and
-// "schema:name" for a field of one collector's own.
-func (r MetricRow) ID() string {
-	if r.Schema == "" {
-		return r.Name
+// TargetKind returns the field's target kind, TargetVM when it is empty.
+func (f Field) TargetKind() string {
+	if f.Target == "" {
+		return TargetVM
 	}
-	return r.Schema + ":" + r.Name
+	return f.Target
 }
 
-// Attribute is an OpenTelemetry attribute that splits a field.
-type Attribute struct {
-	// Name is the OpenTelemetry attribute name, such as cpu.mode.
-	Name string
-	// Values are the values the attribute is known to take.
-	Values []string
+// FieldCatalog resolves catalog fields by name.
+type FieldCatalog interface {
+	Lookup(name string) (Field, error)
+	Fields() []Field
 }
 
-// PromQLName writes a metric or label name into PromQL: as it is when it is a
-// classic name ([a-zA-Z_:][a-zA-Z0-9_:]*), double-quoted otherwise, as in
-// by ("cpu.mode"), the UTF-8 syntax Prometheus 3 and MetricsQL read. Stored
-// series have classic names (system_cpu_time_seconds_total); the attribute
-// labels ai-o11y answers with keep their OpenTelemetry names, dots included.
-func PromQLName(name string) string {
-	for i, r := range name {
-		classic := r == '_' || r == ':' || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (i > 0 && r >= '0' && r <= '9')
-		if !classic {
-			return strconv.Quote(name)
-		}
-	}
-	if name == "" {
-		return `""`
-	}
-	return name
-}
-
-// MetricCatalog resolves catalog fields by MetricRow.ID.
-type MetricCatalog interface {
-	Lookup(id string) (MetricRow, error)
-	Rows() []MetricRow
-}
+// ErrUnknownField is returned, wrapped, for a field the catalog does not have.
+var ErrUnknownField = fmt.Errorf("unknown field")
 
 // Endpoint is where collectors write.
 type Endpoint struct {
@@ -272,7 +226,7 @@ type BasicAuth struct {
 	PasswordEnv string
 }
 
-// BackendCaps lists what a backend supports, such as "promql" or "targetsAPI".
+// BackendCaps lists what a backend supports, such as "promql".
 type BackendCaps map[string]bool
 
 // TargetSet is the set of targets a query covers.
@@ -291,10 +245,11 @@ const (
 	AggLast  AggFn = "last"
 )
 
-// Reduce collapses a sub-axis inside one target, such as GPUs on a host.
+// Reduce collapses sub-targets inside one VM, such as the disks of a VM.
+// Kind is the sub-target kind to collapse, such as TargetDisk.
 type Reduce struct {
-	Label string
-	Fn    AggFn
+	Kind string
+	Fn   AggFn
 }
 
 // Agg aggregates over a time range.
@@ -305,22 +260,26 @@ type Agg struct {
 
 // TopK keeps the N highest (or lowest) series after per-target aggregation.
 // For a graph (Step > 0) the series are ranked over the whole graph range,
-// Start to End, with the Window function, as the current screens rank them.
+// Start to End, with the Window function. PerKind, when set, keeps the top N
+// within each value of that target kind.
 type TopK struct {
-	N        int
-	Desc     bool
-	PerLabel string
+	N       int
+	Desc    bool
+	PerKind string
 }
 
-// QuerySpec is the backend-neutral query template; a renderer per backend
-// turns it into the backend's query language. The steps apply in field order:
-// the window over time per series, Within inside each target, Across over the
-// targets, then TopK.
-type QuerySpec struct {
-	Metric  string
+// QueryRequest is the storage-neutral query the API builds for a view; each
+// storage turns it into its own query. Steps apply in field order: the
+// sub-target filter, the window over time per series, Within inside each VM,
+// Across over the targets, then TopK.
+type QueryRequest struct {
+	Field   string
 	Targets TargetSet
-	// Within collapses the metric's dimension (GPUs, devices) inside each
-	// target; nil keeps one series per dimension value.
+	// Sub keeps the series of the named sub-targets, such as {"disk": "sda"};
+	// keys are target kinds.
+	Sub map[string]string
+	// Within collapses a sub-target kind inside each VM; nil keeps one series
+	// per sub-target.
 	Within *Reduce
 	// Window aggregates each series over time; the zero value takes the
 	// current value.
@@ -330,23 +289,14 @@ type QuerySpec struct {
 	// Start and End are the graph's range when Step > 0. End alone is the
 	// evaluation time of an instant query; a zero End means now.
 	Start, End time.Time
-	// Across combines the targets, keeping the GroupBy labels; nil GroupBy
-	// gives one value for the whole set. Empty Across keeps one result per
-	// target and allows no GroupBy.
+	// Across combines the targets, keeping the GroupBy target kinds; empty
+	// Across keeps one result per target and allows no GroupBy.
 	Across  AggFn
 	GroupBy []string
 	TopK    *TopK
-	// FillZero takes a missing value as 0 for a metric whose collector leaves
-	// zeros out (MetricRow.ZeroFill), for the targets that collector is
-	// otherwise reporting from. Off, a zero shows as no data, the same as a
-	// target that reports nothing.
+	// FillZero takes a missing value as 0 for a field with ZeroFill, for the
+	// targets that are otherwise reporting.
 	FillZero bool
-	// Where keeps the series whose attribute (OpenTelemetry name) has the
-	// value, such as cpu.mode=user; SplitBy gives one series per value of the
-	// attribute. Either takes the field apart by its Attribute instead of
-	// answering its default value.
-	Where   map[string]string
-	SplitBy []string
 }
 
 // Point is one sample.
@@ -355,10 +305,51 @@ type Point struct {
 	V float64
 }
 
-// Series is one labelled result series.
+// Series is one labelled result series as a storage returns it.
 type Series struct {
 	Labels map[string]string
 	Points []Point
+}
+
+// Shape is the form of a result.
+type Shape string
+
+// Shapes of a result.
+const (
+	// ShapeRange is a graph: one value per series at each of Timestamps.
+	ShapeRange Shape = "range"
+	// ShapeInstant is one value per series.
+	ShapeInstant Shape = "instant"
+	// ShapeTop is one value per series, ranked.
+	ShapeTop Shape = "top"
+)
+
+// Result is the common result model: the same whichever storage answered, used
+// inside ai-o11y and served by the API as it is.
+type Result struct {
+	Field string `json:"metric" example:"disk.io.read"`
+	Unit  string `json:"unit,omitempty" example:"By/s"`
+	Shape Shape  `json:"shape,omitempty" enums:"range,instant,top" example:"range"`
+	// Supported is false when the field cannot be answered; Reason says why
+	// and the result has no series.
+	Supported bool   `json:"supported" example:"true"`
+	Reason    string `json:"reason,omitempty" example:""`
+	// Partial is true when the storage answered with only some of its stores.
+	Partial bool `json:"partial" example:"false"`
+	// Timestamps are the points of a range result, in Unix seconds; every
+	// series has one value per timestamp.
+	Timestamps []int64        `json:"timestamps,omitempty"`
+	Series     []ResultSeries `json:"series,omitempty"`
+}
+
+// ResultSeries is one series of a Result. Target says what it belongs to, by
+// target kind: {"vm": "<entity id>", "disk": "sda"}.
+type ResultSeries struct {
+	Target map[string]string `json:"target"`
+	// Values are a range result's values, null where the series has no point.
+	Values []*float64 `json:"values,omitempty"`
+	// Value is an instant or top result's value; null when it is not a number.
+	Value *float64 `json:"value,omitempty"`
 }
 
 // Backend stores samples and answers queries.
@@ -367,7 +358,42 @@ type Backend interface {
 	// preference; how a collector uses several is a collector rendering
 	// option (collector.WriteMode).
 	WriteEndpoints() []Endpoint
-	Query(ctx context.Context, q QuerySpec) ([]Series, error)
-	Series(ctx context.Context, match string) ([]map[string]string, error)
+	// Query answers q. A field the storage cannot fill answers with
+	// Supported false, not an error.
+	Query(ctx context.Context, q QueryRequest) (Result, error)
+	// Support says whether the storage fills field, and why not.
+	Support(field string) (ok bool, reason string)
+	// Providers lists the collectors whose series fill field.
+	Providers(field string) []string
+	// SubTargets lists the values of a sub-target kind the storage holds for
+	// a VM, such as its disks.
+	SubTargets(ctx context.Context, t Target, kind string) ([]string, error)
 	Capabilities() BackendCaps
 }
+
+// SubKinds returns the sub-target kinds a value of a field with target kind
+// carries, outermost first: none for a VM, ["gpu", "mig"] for a MIG instance,
+// [kind] otherwise.
+func SubKinds(kind string) []string {
+	switch kind {
+	case "", TargetVM:
+		return nil
+	case TargetMIG:
+		return []string{TargetGPU, TargetMIG}
+	default:
+		return []string{kind}
+	}
+}
+
+// Collectors a field's series can come from: the key a CollectorKind is named
+// by and storage bindings name a source by.
+const (
+	// CollectorHostmetrics is the OpenTelemetry hostmetrics receiver.
+	CollectorHostmetrics = "hostmetrics"
+	// CollectorNvidiaSMI is the nvidia_gpu receiver built into the collector,
+	// reading nvidia-smi (and, through it, NVML and the kernel log).
+	CollectorNvidiaSMI = "nvidia_smi"
+	// CollectorAMDSMI is the amd_gpu receiver built into the collector,
+	// reading amd-smi.
+	CollectorAMDSMI = "amd_smi"
+)

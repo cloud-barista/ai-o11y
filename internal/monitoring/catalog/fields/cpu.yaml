@@ -1,0 +1,68 @@
+# yaml-language-server: $schema=./fields.schema.json
+# cpu fields. Format and allowed values: fields.schema.json; see README.md.
+- name: cpu.utilization
+  area: cpu
+  unit: "1"
+  kind: rate
+  description: "Share of CPU time not idle, all CPUs together."
+  source: "hostmetrics system.cpu.time: 1 - idle / all states"
+- name: cpu.utilization.user
+  area: cpu
+  unit: "1"
+  kind: rate
+  description: "Share of CPU time in the user mode, all CPUs together."
+  source: "hostmetrics system.cpu.time: state=user / all states"
+- name: cpu.utilization.system
+  area: cpu
+  unit: "1"
+  kind: rate
+  description: "Share of CPU time in the system mode, all CPUs together."
+  source: "hostmetrics system.cpu.time: state=system / all states"
+- name: cpu.utilization.nice
+  area: cpu
+  unit: "1"
+  kind: rate
+  description: "Share of CPU time in the nice mode, all CPUs together."
+  source: "hostmetrics system.cpu.time: state=nice / all states"
+- name: cpu.utilization.idle
+  area: cpu
+  unit: "1"
+  kind: rate
+  description: "Share of CPU time in the idle mode, all CPUs together."
+  source: "hostmetrics system.cpu.time: state=idle / all states"
+- name: cpu.utilization.iowait
+  area: cpu
+  unit: "1"
+  kind: rate
+  description: "Share of CPU time in the iowait mode, all CPUs together."
+  source: "hostmetrics system.cpu.time: state=wait / all states"
+- name: cpu.utilization.interrupt
+  area: cpu
+  unit: "1"
+  kind: rate
+  description: "Share of CPU time in the interrupt mode, all CPUs together."
+  source: "hostmetrics system.cpu.time: state=interrupt / all states"
+- name: cpu.utilization.steal
+  area: cpu
+  unit: "1"
+  kind: rate
+  description: "Share of CPU time in the steal mode, all CPUs together."
+  source: "hostmetrics system.cpu.time: state=steal / all states"
+- name: cpu.utilization.softirq
+  area: cpu
+  unit: "1"
+  kind: rate
+  description: "Share of CPU time in the softirq mode, all CPUs together."
+  source: "hostmetrics system.cpu.time: state=softirq / all states"
+- name: cpu.logical.count
+  area: cpu
+  unit: "{cpu}"
+  kind: gauge
+  description: "Logical CPUs."
+  source: "hostmetrics system.cpu.logical.count"
+- name: cpu.physical.count
+  area: cpu
+  unit: "{cpu}"
+  kind: gauge
+  description: "Physical CPUs."
+  source: "hostmetrics system.cpu.physical.count"

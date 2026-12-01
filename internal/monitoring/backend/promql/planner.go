@@ -1,4 +1,4 @@
-package query
+package promql
 
 import (
 	"cmp"
@@ -8,17 +8,23 @@ import (
 	"math"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/cloud-barista/ai-o11y/internal/monitoring"
+	"github.com/cloud-barista/ai-o11y/internal/monitoring/backend/promapi"
 )
 
-// Runner sends rendered PromQL to a backend.
+// Answer is what a storage returns for one query: the series, and whether
+// only some of its stores answered.
+type Answer = promapi.Answer
+
+// Runner sends rendered PromQL to a storage.
 type Runner interface {
 	// Instant evaluates expr at at; a zero at means now.
-	Instant(ctx context.Context, expr string, at time.Time) ([]monitoring.Series, error)
+	Instant(ctx context.Context, expr string, at time.Time) (Answer, error)
 	// Range evaluates expr from start to end every step.
-	Range(ctx context.Context, expr string, start, end time.Time, step time.Duration) ([]monitoring.Series, error)
+	Range(ctx context.Context, expr string, start, end time.Time, step time.Duration) (Answer, error)
 }
 
 // Planner answers a QuerySpec over any number of targets. It renders one
@@ -35,19 +41,30 @@ type Runner interface {
 //
 // A query whose targets fit in one chunk is sent as is.
 type Planner struct {
-	Renderer PromQL
+	Renderer Renderer
 	Limits   ChunkLimits
 	Runner   Runner
 	// Now is the time an instant query without End is evaluated at; nil
 	// means time.Now.
 	Now func() time.Time
+	// partial is set when any query of one Query call answers partially.
+	partial *atomic.Bool
 }
 
 // Query runs q.
-func (p Planner) Query(ctx context.Context, q monitoring.QuerySpec) ([]monitoring.Series, error) {
+func (p Planner) Query(ctx context.Context, q monitoring.QueryRequest) (Answer, error) {
 	if p.Runner == nil {
-		return nil, errors.New("planner has no runner")
+		return Answer{}, errors.New("planner has no runner")
 	}
+	p.partial = new(atomic.Bool)
+	out, err := p.query(ctx, q)
+	if err != nil {
+		return Answer{}, err
+	}
+	return Answer{Series: out, Partial: p.partial.Load()}, nil
+}
+
+func (p Planner) query(ctx context.Context, q monitoring.QueryRequest) ([]monitoring.Series, error) {
 	if q.Step == 0 && q.End.IsZero() {
 		// One time for every chunk: left to the backend, each chunk would be
 		// evaluated at its own "now", and points merged across chunks would
@@ -69,14 +86,14 @@ func (p Planner) Query(ctx context.Context, q monitoring.QuerySpec) ([]monitorin
 	case q.TopK != nil && q.Across == "":
 		out, err = p.concat(ctx, q, p.run(q))
 		if err == nil {
-			out = topKOf(out, *q.TopK)
+			out = topKOf(out, *q.TopK, p.perLabel(*q.TopK))
 		}
 	case q.TopK != nil:
 		k := *q.TopK
 		q.TopK = nil
 		out, err = p.across(ctx, q)
 		if err == nil {
-			out = topKOf(out, k)
+			out = topKOf(out, k, p.perLabel(k))
 		}
 	case q.Across == "":
 		out, err = p.concat(ctx, q, p.run(q))
@@ -90,19 +107,27 @@ func (p Planner) Query(ctx context.Context, q monitoring.QuerySpec) ([]monitorin
 }
 
 // run sends a query the way q asks: instant, or range with q.Step.
-func (p Planner) run(q monitoring.QuerySpec) func(context.Context, string) ([]monitoring.Series, error) {
+func (p Planner) run(q monitoring.QueryRequest) func(context.Context, string) ([]monitoring.Series, error) {
 	return func(ctx context.Context, expr string) ([]monitoring.Series, error) {
 		if q.Step > 0 {
-			return p.Runner.Range(ctx, expr, q.Start, q.End, q.Step)
+			return p.note(p.Runner.Range(ctx, expr, q.Start, q.End, q.Step))
 		}
-		return p.Runner.Instant(ctx, expr, q.End)
+		return p.note(p.Runner.Instant(ctx, expr, q.End))
 	}
+}
+
+// note records whether an answer was partial and returns its series.
+func (p Planner) note(a Answer, err error) ([]monitoring.Series, error) {
+	if a.Partial && p.partial != nil {
+		p.partial.Store(true)
+	}
+	return a.Series, err
 }
 
 // perChunk renders q once per chunk of its targets with render and runs each
 // with exec.
-func (p Planner) perChunk(ctx context.Context, q monitoring.QuerySpec,
-	render func(monitoring.QuerySpec) (string, error),
+func (p Planner) perChunk(ctx context.Context, q monitoring.QueryRequest,
+	render func(monitoring.QueryRequest) (string, error),
 	exec func(context.Context, string) ([]monitoring.Series, error),
 ) ([][]monitoring.Series, error) {
 	byID := make(map[string]monitoring.Target, len(q.Targets))
@@ -132,7 +157,7 @@ func (p Planner) perChunk(ctx context.Context, q monitoring.QuerySpec,
 }
 
 // concat runs q per chunk and puts the series together.
-func (p Planner) concat(ctx context.Context, q monitoring.QuerySpec, exec func(context.Context, string) ([]monitoring.Series, error)) ([]monitoring.Series, error) {
+func (p Planner) concat(ctx context.Context, q monitoring.QueryRequest, exec func(context.Context, string) ([]monitoring.Series, error)) ([]monitoring.Series, error) {
 	parts, err := p.perChunk(ctx, q, p.Renderer.Render, exec)
 	if err != nil {
 		return nil, err
@@ -150,7 +175,7 @@ var combines = map[monitoring.AggFn]combine{
 }
 
 // across runs a query that combines targets and merges the chunks' parts.
-func (p Planner) across(ctx context.Context, q monitoring.QuerySpec) ([]monitoring.Series, error) {
+func (p Planner) across(ctx context.Context, q monitoring.QueryRequest) ([]monitoring.Series, error) {
 	if p.single(q) {
 		expr, err := p.Renderer.Render(q)
 		if err != nil {
@@ -180,7 +205,7 @@ func (p Planner) across(ctx context.Context, q monitoring.QuerySpec) ([]monitori
 
 // single reports whether q's targets fit in one chunk, so it needs no
 // splitting and its result no merging.
-func (p Planner) single(q monitoring.QuerySpec) bool {
+func (p Planner) single(q monitoring.QueryRequest) bool {
 	ids := make([]string, 0, len(q.Targets))
 	for _, t := range q.Targets {
 		ids = append(ids, t.EntityID)
@@ -190,7 +215,7 @@ func (p Planner) single(q monitoring.QuerySpec) bool {
 }
 
 // merged runs q with Across set to fn per chunk and merges the parts with c.
-func (p Planner) merged(ctx context.Context, q monitoring.QuerySpec, fn monitoring.AggFn, c combine) ([]monitoring.Series, error) {
+func (p Planner) merged(ctx context.Context, q monitoring.QueryRequest, fn monitoring.AggFn, c combine) ([]monitoring.Series, error) {
 	q.Across = fn
 	parts, err := p.perChunk(ctx, q, p.Renderer.Render, p.run(q))
 	if err != nil {
@@ -268,19 +293,19 @@ func divide(sums, counts []monitoring.Series) []monitoring.Series {
 // twoStage picks the top series with an instant query ranked over the whole
 // graph range, then runs q for the targets they belong to and keeps the picked
 // series.
-func (p Planner) twoStage(ctx context.Context, q monitoring.QuerySpec) ([]monitoring.Series, error) {
+func (p Planner) twoStage(ctx context.Context, q monitoring.QueryRequest) ([]monitoring.Series, error) {
 	if q.Across != "" {
 		return nil, errors.New("a two-stage top-k ranks targets and cannot rank combined groups")
 	}
 	k := *q.TopK
 	pickAt := func(ctx context.Context, expr string) ([]monitoring.Series, error) {
-		return p.Runner.Instant(ctx, expr, q.End)
+		return p.note(p.Runner.Instant(ctx, expr, q.End))
 	}
 	parts, err := p.perChunk(ctx, q, p.Renderer.RenderTopK, pickAt)
 	if err != nil {
 		return nil, err
 	}
-	picked := topKOf(slices.Concat(parts...), k)
+	picked := topKOf(slices.Concat(parts...), k, p.perLabel(k))
 	if len(picked) == 0 {
 		return nil, nil
 	}
@@ -306,18 +331,27 @@ func (p Planner) twoStage(ctx context.Context, q monitoring.QuerySpec) ([]monito
 	return sorted(all), nil
 }
 
-// topKOf keeps the k.N highest (Desc) or lowest series of each k.PerLabel
+// perLabel is the stored label of the top-k's PerKind, or "".
+func (p Planner) perLabel(k monitoring.TopK) string {
+	if k.PerKind == "" || p.Renderer.Bindings == nil {
+		return ""
+	}
+	l, _ := p.Renderer.Bindings.label(k.PerKind)
+	return l
+}
+
+// topKOf keeps the k.N highest (Desc) or lowest series of each perLabel
 // group by their last point, the way PromQL topk ranks: NaN last, then label
 // order to break ties so the pick is stable.
-func topKOf(series []monitoring.Series, k monitoring.TopK) []monitoring.Series {
+func topKOf(series []monitoring.Series, k monitoring.TopK, perLabel string) []monitoring.Series {
 	groups := map[string][]monitoring.Series{}
 	for _, s := range series {
 		if len(s.Points) == 0 {
 			continue
 		}
 		g := ""
-		if k.PerLabel != "" {
-			g = s.Labels[k.PerLabel]
+		if perLabel != "" {
+			g = s.Labels[perLabel]
 		}
 		groups[g] = append(groups[g], s)
 	}

@@ -3,7 +3,6 @@
 package thanos
 
 import (
-	"context"
 	"errors"
 	"net/url"
 	"strconv"
@@ -11,7 +10,7 @@ import (
 
 	"github.com/cloud-barista/ai-o11y/internal/monitoring"
 	"github.com/cloud-barista/ai-o11y/internal/monitoring/backend/promapi"
-	"github.com/cloud-barista/ai-o11y/internal/monitoring/query"
+	"github.com/cloud-barista/ai-o11y/internal/monitoring/backend/promql"
 )
 
 // Defaults for the settings left zero.
@@ -47,7 +46,7 @@ type Config struct {
 	// ConnectTimeout bounds connecting to one query address; zero takes
 	// promapi.DefaultConnectTimeout.
 	ConnectTimeout time.Duration
-	Limits         query.ChunkLimits
+	Limits         promql.ChunkLimits
 	// Headers are set on every query request.
 	Headers map[string]string
 	// TLS is how https query addresses are verified.
@@ -56,15 +55,15 @@ type Config struct {
 
 // Backend implements monitoring.Backend over a Thanos Querier.
 type Backend struct {
-	write   []monitoring.Endpoint
-	client  *promapi.Client
-	planner query.Planner
+	*promql.Engine
+	write  []monitoring.Endpoint
+	client *promapi.Client
 }
 
 var _ monitoring.Backend = (*Backend)(nil)
 
-// New builds the backend; renderer turns a QuerySpec into PromQL.
-func New(cfg Config, renderer query.PromQL) (*Backend, error) {
+// New builds the backend; cat is the metric catalog the storage bindings fill.
+func New(cfg Config, cat monitoring.FieldCatalog) (*Backend, error) {
 	if len(cfg.QueryURLs) == 0 {
 		return nil, errors.New("thanos query URL is empty")
 	}
@@ -100,26 +99,16 @@ func New(cfg Config, renderer query.PromQL) (*Backend, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Backend{
-		write:   write,
-		client:  client,
-		planner: query.Planner{Renderer: renderer, Limits: cfg.Limits, Runner: client},
-	}, nil
+	engine, err := promql.NewEngine(cat, client, client, cfg.Limits)
+	if err != nil {
+		return nil, err
+	}
+	return &Backend{Engine: engine, write: write, client: client}, nil
 }
 
 // WriteEndpoints implements monitoring.Backend.
 func (b *Backend) WriteEndpoints() []monitoring.Endpoint {
 	return append([]monitoring.Endpoint(nil), b.write...)
-}
-
-// Query implements monitoring.Backend.
-func (b *Backend) Query(ctx context.Context, q monitoring.QuerySpec) ([]monitoring.Series, error) {
-	return b.planner.Query(ctx, q)
-}
-
-// Series implements monitoring.Backend.
-func (b *Backend) Series(ctx context.Context, match string) ([]map[string]string, error) {
-	return b.client.Series(ctx, match)
 }
 
 // Capabilities implements monitoring.Backend.

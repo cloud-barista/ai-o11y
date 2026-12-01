@@ -12,8 +12,8 @@ import (
 
 	"github.com/cloud-barista/ai-o11y/internal/config"
 	"github.com/cloud-barista/ai-o11y/internal/monitoring"
+	"github.com/cloud-barista/ai-o11y/internal/monitoring/catalog"
 	"github.com/cloud-barista/ai-o11y/internal/monitoring/collector"
-	"github.com/cloud-barista/ai-o11y/internal/monitoring/query"
 )
 
 // TestBackendQueryAuthAndTLS checks each provider sends the configured
@@ -46,13 +46,13 @@ func TestBackendQueryAuthAndTLS(t *testing.T) {
 			bc.Provider = provider
 			bc.QueryURLs = []string{srv.URL + "/metrics"}
 			bc.QueryTLSCAFile = caFile
-			b, err := newBackend(&config.Config{Backend: bc}, query.PromQL{}, monitoring.Endpoint{})
+			b, err := newBackend(&config.Config{Backend: bc}, testCatalog(t), monitoring.Endpoint{})
 			if err != nil {
 				t.Fatalf("%s %s: newBackend: %v", provider, c.name, err)
 			}
 			path, auth = "", ""
-			if _, err := b.Series(context.Background(), "up"); err != nil {
-				t.Fatalf("%s %s: Series: %v", provider, c.name, err)
+			if _, err := b.SubTargets(context.Background(), monitoring.Target{EntityID: "x"}, monitoring.TargetDisk); err != nil {
+				t.Fatalf("%s %s: SubTargets: %v", provider, c.name, err)
 			}
 			if path != "/metrics/api/v1/series" || auth != c.wantAuth {
 				t.Errorf("%s %s: path %q, Authorization %q, want /metrics/api/v1/series and %q", provider, c.name, path, auth, c.wantAuth)
@@ -67,7 +67,7 @@ func TestBackendUnreadableCAFails(t *testing.T) {
 		QueryURLs:      []string{"https://q:8443/metrics"},
 		QueryTLSCAFile: filepath.Join(t.TempDir(), "absent.pem"),
 	}
-	if _, err := newBackend(&config.Config{Backend: bc}, query.PromQL{}, monitoring.Endpoint{}); err == nil {
+	if _, err := newBackend(&config.Config{Backend: bc}, testCatalog(t), monitoring.Endpoint{}); err == nil {
 		t.Error("newBackend with a missing CA file succeeded")
 	}
 }
@@ -208,4 +208,13 @@ func testCAPEM() []byte {
 	srv := httptest.NewTLSServer(nil)
 	defer srv.Close()
 	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw})
+}
+
+func testCatalog(t *testing.T) monitoring.FieldCatalog {
+	t.Helper()
+	c, err := catalog.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
 }

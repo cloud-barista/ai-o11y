@@ -9,17 +9,17 @@ import (
 	"testing"
 
 	"github.com/cloud-barista/ai-o11y/internal/monitoring"
+	"github.com/cloud-barista/ai-o11y/internal/monitoring/backend/promql"
 	"github.com/cloud-barista/ai-o11y/internal/monitoring/catalog"
-	"github.com/cloud-barista/ai-o11y/internal/monitoring/query"
 )
 
-func renderer(t *testing.T) query.PromQL {
+func renderer(t *testing.T) monitoring.FieldCatalog {
 	t.Helper()
-	c, err := catalog.New(catalog.Builtin())
+	c, err := catalog.Load()
 	if err != nil {
 		t.Fatalf("catalog: %v", err)
 	}
-	return query.PromQL{Catalog: c}
+	return c
 }
 
 func TestQuerySendsThanosParams(t *testing.T) {
@@ -36,11 +36,11 @@ func TestQuerySendsThanosParams(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	b, err := New(Config{QueryURLs: []string{srv.URL}, Limits: query.ChunkLimits{MaxIDs: 2}}, renderer(t))
+	b, err := New(Config{QueryURLs: []string{srv.URL}, Limits: promql.ChunkLimits{MaxIDs: 2}}, renderer(t))
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	q := monitoring.QuerySpec{Metric: "system.cpu.utilization", Targets: monitoring.TargetSet{
+	q := monitoring.QueryRequest{Field: "cpu.utilization", Targets: monitoring.TargetSet{
 		{EntityID: "k1", Kind: "vm"}, {EntityID: "k2", Kind: "vm"}, {EntityID: "k3", Kind: "vm"},
 	}}
 	if _, err := b.Query(context.Background(), q); err != nil {
@@ -61,7 +61,7 @@ func TestDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	if got := b.planner.Limits; got.MaxIDs != DefaultMaxIDs || got.MaxConcurrent != DefaultMaxConcurrent {
+	if got := b.Limits(); got.MaxIDs != DefaultMaxIDs || got.MaxConcurrent != DefaultMaxConcurrent {
 		t.Errorf("limits = %+v", got)
 	}
 	if got := b.WriteEndpoints(); len(got) != 1 || got[0].Protocol != "otlp_http" || got[0].URL != "http://prometheus:9090/api/v1/otlp/v1/metrics" {

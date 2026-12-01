@@ -26,9 +26,9 @@ CB-Tumblebug ──(targets)──▶ ai-o11y ──(PromQL)──▶ Thanos / V
 | `internal/rest` | REST API (Echo), under `/aio11y`. |
 | `internal/monitoring/mapping` | Target table (MariaDB) and the sync with CB-Tumblebug. |
 | `internal/monitoring/source/tumblebug` | Management platform adapter for CB-Tumblebug. |
-| `internal/monitoring/catalog` | Metric catalog: the fields queries name, see [docs/metric-catalog.md](docs/metric-catalog.md). |
-| `internal/monitoring/query` | Renders queries to PromQL and runs them in chunks of targets. |
-| `internal/monitoring/backend` | Prometheus query API client and the Thanos and VictoriaMetrics backends, selected by `AIO11Y_BACKEND_PROVIDER`. |
+| `internal/monitoring/catalog` | Metric catalog: the fields the API answers, as YAML under `fields/` (storage neutral), see [docs/metric-catalog.md](docs/metric-catalog.md). |
+| `internal/monitoring/backend/promql` | Storage implementation of the Prometheus family: how each field is filled (`bindings.yaml`, `computed_*.go`), PromQL built as syntax trees, queries run in chunks of targets, answers in the common result model. |
+| `internal/monitoring/backend` | Prometheus query API client (`promapi`) and the Thanos and VictoriaMetrics backends, selected by `AIO11Y_BACKEND_PROVIDER`. |
 | `internal/monitoring/collector` | Renders the collector configuration of a target. |
 | `otelcol/` | The collector, built with the OpenTelemetry Collector Builder, and its own components (`otelcol/receiver/nvidiagpureceiver`, `otelcol/receiver/amdgpureceiver`). Not part of the service's Go module. |
 | `otelcol/cmd/aio11y-gpm` | Helper the NVIDIA GPU receiver runs to read NVML GPM (SM utilization per MIG instance); a separate executable because opening NVML links libc and the collector stays static. |
@@ -73,8 +73,9 @@ All routes are under `/aio11y` and, when `AIO11Y_AUTH_TOKEN` is set, need
 | `GET /targets/{targetId}/collectorConfig` | The collector configuration (YAML) for the target. |
 | `GET /targets/{targetId}/metrics` | The catalog as it stands for the target: what it has and what it does not, with the reason. |
 | `POST /targets/sync` | Bring the targets in step with CB-Tumblebug: update listed targets, delete a missing one only when CB-Tumblebug answers it is gone. |
-| `GET /metrics` | The metric catalog. |
-| `POST /query` | Query one field over targets named by id or selected by attributes. |
+| `GET /targets/{targetId}/subtargets?kind=disk` | The target's sub-targets of one kind (disks, mounts, interfaces, GPUs, processes) as the storage holds them. |
+| `GET /metrics` | The metric catalog and the views a field can be asked for. |
+| `GET /metrics/{field}` | One field for targets named by `targetId` or selected by `select.<attribute>`, in a fixed view (`view=default`, `top`, `vm-sum`, `fleet-avg`, ...); `from`, `to`, `step` make a graph; a sub-target is picked by its kind (`disk=sda`). |
 | `GET /readyz` | Readiness. |
 
 ## Known limits

@@ -29,7 +29,7 @@ type Deps struct {
 	// Source is the management platform adapter, used to describe a target
 	// registered with its platform names only.
 	Source     monitoring.TargetSource
-	Catalog    monitoring.MetricCatalog
+	Catalog    monitoring.FieldCatalog
 	Backend    monitoring.Backend
 	Collectors []monitoring.CollectorKind
 	// CollectorOptions are the deployment-wide settings of rendered collector
