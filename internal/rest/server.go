@@ -49,6 +49,9 @@ func NewServer(cfg *config.Config, deps Deps) *Server {
 	g.GET("/targets/:targetId/subtargets", h.RestGetTargetSubTargets)
 	g.GET("/metrics", h.RestGetAllMetrics)
 	g.GET("/metrics/:field", h.RestGetMetric)
+	g.GET("/health", h.RestGetHealth)
+	g.GET("/topology", h.RestGetTopology)
+	g.GET("/ui/topology", RestGetTopologyPage)
 
 	return &Server{echo: e, port: cfg.Server.Port}
 }

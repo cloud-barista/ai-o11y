@@ -1,7 +1,6 @@
 package collector
 
 import (
-	"context"
 	"strings"
 	"time"
 
@@ -50,9 +49,4 @@ func (g AMDGPU) Render(monitoring.Target) (monitoring.ConfigFragment, error) {
 			},
 		},
 	}, nil
-}
-
-// Health implements monitoring.CollectorKind.
-func (AMDGPU) Health(context.Context, monitoring.Target) (monitoring.CollectorHealth, error) {
-	return monitoring.CollectorHealth{}, ErrHealthUnsupported
 }

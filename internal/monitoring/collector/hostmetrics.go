@@ -3,8 +3,6 @@
 package collector
 
 import (
-	"context"
-	"errors"
 	"time"
 
 	"github.com/cloud-barista/ai-o11y/internal/monitoring"
@@ -13,10 +11,6 @@ import (
 // DefaultInterval matches the collection interval of the current host
 // monitoring.
 const DefaultInterval = 30 * time.Second
-
-// ErrHealthUnsupported is returned by Health until collectors report their
-// own state back to ai-o11y.
-var ErrHealthUnsupported = errors.New("collector health is not reported yet")
 
 // HostmetricsReceiver is the receiver id the hostmetrics kind renders. The
 // collector release in use renamed "hostmetrics" to "host_metrics".
@@ -123,9 +117,4 @@ func (h Hostmetrics) Render(monitoring.Target) (monitoring.ConfigFragment, error
 		},
 		Processors: processors,
 	}, nil
-}
-
-// Health implements monitoring.CollectorKind.
-func (Hostmetrics) Health(context.Context, monitoring.Target) (monitoring.CollectorHealth, error) {
-	return monitoring.CollectorHealth{}, ErrHealthUnsupported
 }

@@ -30,7 +30,9 @@ CB-Tumblebug ──(targets)──▶ ai-o11y ──(PromQL)──▶ Thanos / V
 | `internal/monitoring/backend/promql` | Storage implementation of the Prometheus family: how each field is filled (`bindings.yaml`, `computed_*.go`), PromQL built as syntax trees, queries run in chunks of targets, answers in the common result model. |
 | `internal/monitoring/backend` | Prometheus query API client (`promapi`) and the Thanos and VictoriaMetrics backends, selected by `AIO11Y_BACKEND_PROVIDER`. |
 | `internal/monitoring/collector` | Renders the collector configuration of a target. |
-| `otelcol/` | The collector, built with the OpenTelemetry Collector Builder, and its own components (`otelcol/receiver/nvidiagpureceiver`, `otelcol/receiver/amdgpureceiver`). Not part of the service's Go module. |
+| `internal/monitoring/health` | Health check on two intervals: the storage's components (health address, samples arriving, recovery after a cut) and each VM's collector, saved in MariaDB (`health_status`, `health_event`) for the health and topology routes. |
+| `internal/monitoring/backend/node` | What the backends share to find and check the storage's components: health and metrics requests, telling the program from its metrics, reading a vmauth gateway's configuration. |
+| `otelcol/` | The collector, built with the OpenTelemetry Collector Builder, and its own components (`otelcol/receiver/nvidiagpureceiver`, `otelcol/receiver/amdgpureceiver`, `otelcol/receiver/selftelemetryreceiver`). Not part of the service's Go module. |
 | `otelcol/cmd/aio11y-gpm` | Helper the NVIDIA GPU receiver runs to read NVML GPM (SM utilization per MIG instance); a separate executable because opening NVML links libc and the collector stays static. |
 
 ## Build and run
@@ -76,13 +78,44 @@ All routes are under `/aio11y` and, when `AIO11Y_AUTH_TOKEN` is set, need
 | `GET /targets/{targetId}/subtargets?kind=disk` | The target's sub-targets of one kind (disks, mounts, interfaces, GPUs, processes) as the storage holds them. |
 | `GET /metrics` | The metric catalog and the views a field can be asked for. |
 | `GET /metrics/{field}` | One field for targets named by `targetId` or selected by `select.<attribute>`, in a fixed view (`view=default`, `top`, `vm-sum`, `fleet-avg`, ...); `from`, `to`, `step` make a graph; a sub-target is picked by its kind (`disk=sda`). |
+| `GET /health` | Summary of the last health check: components per kind by status, and the ones down or unknown. |
+| `GET /topology` | The monitoring path as a graph in columns (VM collectors, write addresses, relays, storage nodes, readers, query addresses) with the status of each node and link, recent rates of received samples, and the latest status changes. |
+| `GET /ui/topology` | A temporary page that draws `/topology` (it asks for the API token). |
 | `GET /readyz` | Readiness. |
 
 ## Known limits
 
-- **Collector**: the collector's own metrics are off by default
-  (`AIO11Y_COLLECTOR_TELEMETRY_PORT=0`) and nothing reads them yet; set a port
-  to serve them on localhost. While the backend does not answer, the collector
+- **Health check**: the storage's components are checked every
+  `AIO11Y_HEALTH_NODE_INTERVAL` (5s), the VMs' collectors every
+  `AIO11Y_HEALTH_INTERVAL` (30s). Components are found from the query and write
+  addresses, the vmauth gateway files in `AIO11Y_BACKEND_GATEWAY_CONFIG`
+  (`<base>|<base>=<file>,...`), and from there what each component names: a
+  vmagent's remote write URLs (only with `-remoteWrite.showURL`), the vmstorage
+  nodes a vminsert or vmselect reaches, the stores a Thanos Querier lists.
+  Components found no other way go in `AIO11Y_BACKEND_EXTRA_COMPONENT_URL` (a
+  Thanos Compactor, the object storage). A component is down when its health
+  address does not answer; a storage node is also down when samples stop
+  arriving at it (its received-samples counter over
+  `AIO11Y_HEALTH_INGEST_WINDOW`, 60s, falls below `AIO11Y_HEALTH_DROP_RATIO`,
+  0.2, of its usual rate), so a node cut off while it still answers shows
+  within about a minute. When a node comes back, the samples it received over
+  the outage tell whether it was sent what it missed or kept the gap; this is
+  inferred from counts, not read from the stored data. A component the storage
+  stops reporting stays down for `AIO11Y_HEALTH_FORGET_AFTER` (24h); one taken
+  out of a gateway file goes at once. A write address that serves no metrics (a
+  Thanos Receive's write port) takes its state from what the collectors report,
+  over a 150s window, so it follows a cut by a minute or two. A VM with no
+  sample for `AIO11Y_HEALTH_STALE_AFTER` (90s) is down. Components are named by
+  their addresses inside the storage's network, so ai-o11y must run there to
+  check them.
+- **Collector**: the collector serves its own metrics on localhost
+  (`AIO11Y_COLLECTOR_SELF_REPORT_PORT`, 18890), reads three of them back (data
+  points sent and failed per write address, the send queue) with its own
+  receiver (`otelcol/receiver/selftelemetryreceiver`) and sends them with the
+  host's, for the health check; a collector installed before needs its
+  configuration fetched again (`install.sh --config-only`).
+  `AIO11Y_COLLECTOR_TELEMETRY_PORT` also serves them on another localhost
+  port. While the backend does not answer, the collector
   keeps samples on its disk (`AIO11Y_COLLECTOR_STORAGE_DIR`, up to 256 MiB,
   newest dropped beyond that) and sends them in order once it answers again,
   also after a collector restart. A restart puts the request that was being

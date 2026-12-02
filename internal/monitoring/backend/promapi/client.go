@@ -426,3 +426,55 @@ func (s sample) point() (monitoring.Point, error) {
 func formatTime(t time.Time) string {
 	return strconv.FormatFloat(float64(t.UnixMilli())/1e3, 'f', -1, 64)
 }
+
+// BaseURLs are the query addresses, as configured.
+func (c *Client) BaseURLs() []string { return append([]string(nil), c.baseURLs...) }
+
+// maxHealthBody bounds what Get reads of one answer.
+const maxHealthBody = 4 << 20
+
+// Get fetches path from the one address base, with the client's headers and
+// TLS, and returns the body of a 2xx answer. It does not move to another
+// address: a health check asks each address on its own.
+func (c *Client) Get(ctx context.Context, base, path string) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(base, "/")+path, nil)
+	if err != nil {
+		return nil, fmt.Errorf("failed to build request: %w", err)
+	}
+	for name, value := range c.cfg.Headers {
+		req.Header.Set(name, value)
+	}
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %s: %w", ErrUnavailable, path, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxHealthBody))
+	if err != nil {
+		return nil, fmt.Errorf("failed to read %s: %w", path, err)
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, &APIError{StatusCode: resp.StatusCode, Message: strings.TrimSpace(string(raw[:min(len(raw), maxErrorBody)]))}
+	}
+	return raw, nil
+}
+
+// GetData fetches an API path from the one address base and decodes the
+// data of a success answer into out.
+func (c *Client) GetData(ctx context.Context, base, path string, out any) error {
+	raw, err := c.Get(ctx, base, path)
+	if err != nil {
+		return err
+	}
+	var env envelope
+	if err := json.Unmarshal(raw, &env); err != nil {
+		return fmt.Errorf("failed to decode %s: %w", path, err)
+	}
+	if env.Status != "success" {
+		return &APIError{StatusCode: http.StatusOK, Type: env.ErrorType, Message: env.Error}
+	}
+	if err := json.Unmarshal(env.Data, out); err != nil {
+		return fmt.Errorf("failed to decode %s data: %w", path, err)
+	}
+	return nil
+}

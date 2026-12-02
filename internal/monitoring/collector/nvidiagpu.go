@@ -1,7 +1,6 @@
 package collector
 
 import (
-	"context"
 	"strings"
 	"time"
 
@@ -64,9 +63,4 @@ func (g NvidiaGPU) Render(monitoring.Target) (monitoring.ConfigFragment, error) 
 			},
 		},
 	}, nil
-}
-
-// Health implements monitoring.CollectorKind.
-func (NvidiaGPU) Health(context.Context, monitoring.Target) (monitoring.CollectorHealth, error) {
-	return monitoring.CollectorHealth{}, ErrHealthUnsupported
 }

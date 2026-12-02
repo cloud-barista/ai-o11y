@@ -12,6 +12,50 @@
     },
     "basePath": "/aio11y",
     "paths": {
+        "/health": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Summarize the last health check: the components of each kind (VM collectors, write addresses, relays, storage nodes, readers, query addresses) by status, and the ones that are down or unknown. The checks run on an interval and save what they found; this reads that, it does not ask the storage.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "[Health] Monitoring Health"
+                ],
+                "summary": "Get the monitoring health summary",
+                "operationId": "GetHealth",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/model.HealthResp"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or wrong bearer token",
+                        "schema": {
+                            "$ref": "#/definitions/model.SimpleMsg"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/model.SimpleMsg"
+                        }
+                    },
+                    "503": {
+                        "description": "Health check not running or not run yet",
+                        "schema": {
+                            "$ref": "#/definitions/model.SimpleMsg"
+                        }
+                    }
+                }
+            }
+        },
         "/metrics": {
             "get": {
                 "security": [
@@ -707,9 +751,214 @@
                     }
                 }
             }
+        },
+        "/topology": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Return the monitoring path as a graph from the last health check: its components in columns in the order data flows (VM collectors, write addresses, relays, storage nodes, readers, query addresses), the connections between them that a component or configuration names as links, each with its status and since when, the recent rates of received samples, and the latest status changes. A storage node counts as down when its health address does not answer or samples stop arriving at it.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "[Health] Monitoring Health"
+                ],
+                "summary": "Get the monitoring topology",
+                "operationId": "GetTopology",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/model.TopologyResp"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or wrong bearer token",
+                        "schema": {
+                            "$ref": "#/definitions/model.SimpleMsg"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/model.SimpleMsg"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/model.SimpleMsg"
+                        }
+                    }
+                }
+            }
         }
     },
     "definitions": {
+        "model.ComponentStatus": {
+            "type": "object",
+            "properties": {
+                "checkedAt": {
+                    "type": "string"
+                },
+                "detail": {
+                    "description": "Detail is what the check learned of the component, such as a VM's\nlast sample per collector (last_seen.\u003ccollector\u003e), a node's current\nrate of received samples (ingest_rate) or whether a node that came\nback was sent what it missed (last_recovery).",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
+                "id": {
+                    "description": "ID is the kind, a colon and the component's own name.",
+                    "type": "string",
+                    "example": "query:http://thanos-query-1:10902"
+                },
+                "kind": {
+                    "description": "Kind is the column of the picture, in the order data flows: vm (a VM's\ncollector), write (a write address), relay (passes writes on, such as\na vmagent or vminsert), store (keeps samples: vmstorage, single-node\nVictoriaMetrics, Prometheus, Thanos Receive), read (reads the storage\nnodes: vmselect, Thanos Sidecar or Store Gateway), query (a query\naddress) or other (such as a Thanos Compactor).",
+                    "type": "string",
+                    "enum": [
+                        "vm",
+                        "write",
+                        "relay",
+                        "store",
+                        "read",
+                        "query",
+                        "other"
+                    ],
+                    "example": "query"
+                },
+                "name": {
+                    "description": "Name is the component's display name: a VM's target name, an address.",
+                    "type": "string",
+                    "example": "http://thanos-query-1:10902"
+                },
+                "rates": {
+                    "description": "Rates are the component's recent rates of received samples per\nsecond, oldest first: a storage component's own counter, or for a\nwrite address with none, what the collectors sent to it.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/model.RatePoint"
+                    }
+                },
+                "reason": {
+                    "description": "Reason says why the component is not up.",
+                    "type": "string",
+                    "example": "no sample for 2m30s"
+                },
+                "since": {
+                    "description": "Since is when the component's status last changed.",
+                    "type": "string"
+                },
+                "status": {
+                    "type": "string",
+                    "enum": [
+                        "up",
+                        "down",
+                        "unknown"
+                    ],
+                    "example": "up"
+                },
+                "type": {
+                    "description": "Type is the program the component runs, such as vmagent or prometheus;\nempty when it could not be told.",
+                    "type": "string",
+                    "example": "vmstorage"
+                }
+            }
+        },
+        "model.HealthEvent": {
+            "type": "object",
+            "properties": {
+                "at": {
+                    "type": "string"
+                },
+                "from": {
+                    "type": "string",
+                    "example": "up"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "kind": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "reason": {
+                    "type": "string",
+                    "example": "no samples arriving"
+                },
+                "to": {
+                    "type": "string",
+                    "example": "down"
+                }
+            }
+        },
+        "model.HealthResp": {
+            "type": "object",
+            "properties": {
+                "checkedAt": {
+                    "type": "string"
+                },
+                "counts": {
+                    "description": "Counts are the components per kind and status.",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "integer"
+                        }
+                    }
+                },
+                "problems": {
+                    "description": "Problems are the components that are down or unknown.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/model.ComponentStatus"
+                    }
+                },
+                "status": {
+                    "description": "Status is down when any component is down, unknown when none is down\nbut some is unknown, up otherwise.",
+                    "type": "string",
+                    "enum": [
+                        "up",
+                        "down",
+                        "unknown"
+                    ],
+                    "example": "up"
+                }
+            }
+        },
+        "model.LinkStatus": {
+            "type": "object",
+            "properties": {
+                "from": {
+                    "type": "string",
+                    "example": "vm:node-uid-1"
+                },
+                "reason": {
+                    "type": "string"
+                },
+                "since": {
+                    "type": "string"
+                },
+                "status": {
+                    "type": "string",
+                    "enum": [
+                        "up",
+                        "down",
+                        "unknown"
+                    ],
+                    "example": "up"
+                },
+                "to": {
+                    "type": "string",
+                    "example": "write:http://thanos-receive:19291/api/v1/otlp/v1/metrics"
+                }
+            }
+        },
         "model.MetricInfo": {
             "type": "object",
             "properties": {
@@ -783,6 +1032,18 @@
                     "items": {
                         "$ref": "#/definitions/model.ViewInfo"
                     }
+                }
+            }
+        },
+        "model.RatePoint": {
+            "type": "object",
+            "properties": {
+                "t": {
+                    "type": "string"
+                },
+                "v": {
+                    "type": "number",
+                    "example": 18.2
                 }
             }
         },
@@ -1010,6 +1271,33 @@
                     "type": "array",
                     "items": {
                         "type": "string"
+                    }
+                }
+            }
+        },
+        "model.TopologyResp": {
+            "type": "object",
+            "properties": {
+                "checkedAt": {
+                    "type": "string"
+                },
+                "events": {
+                    "description": "Events are the latest status changes, newest first.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/model.HealthEvent"
+                    }
+                },
+                "links": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/model.LinkStatus"
+                    }
+                },
+                "nodes": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/model.ComponentStatus"
                     }
                 }
             }

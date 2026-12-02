@@ -19,12 +19,14 @@ import (
 
 	"github.com/cloud-barista/ai-o11y/internal/config"
 	"github.com/cloud-barista/ai-o11y/internal/monitoring"
+	"github.com/cloud-barista/ai-o11y/internal/monitoring/backend/node"
 	"github.com/cloud-barista/ai-o11y/internal/monitoring/backend/promapi"
 	"github.com/cloud-barista/ai-o11y/internal/monitoring/backend/promql"
 	"github.com/cloud-barista/ai-o11y/internal/monitoring/backend/thanos"
 	"github.com/cloud-barista/ai-o11y/internal/monitoring/backend/victoria"
 	"github.com/cloud-barista/ai-o11y/internal/monitoring/catalog"
 	"github.com/cloud-barista/ai-o11y/internal/monitoring/collector"
+	"github.com/cloud-barista/ai-o11y/internal/monitoring/health"
 	"github.com/cloud-barista/ai-o11y/internal/monitoring/mapping"
 	"github.com/cloud-barista/ai-o11y/internal/monitoring/source/tumblebug"
 	"github.com/cloud-barista/ai-o11y/internal/rest"
@@ -74,6 +76,10 @@ func main() {
 	rest.MarkReady()
 	log.Info().Int("port", server.Port()).Str("basePath", rest.BasePath).Msg("AI-O11y server started")
 
+	checkCtx, stopChecks := context.WithCancel(context.Background())
+	defer stopChecks()
+	startHealthCheck(checkCtx, cfg, deps)
+
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
 
@@ -93,6 +99,20 @@ func main() {
 		log.Error().Err(err).Msg("Failed to shut down cleanly")
 		os.Exit(1)
 	}
+}
+
+// startHealthCheck runs the health check in the background when the
+// database and the metrics backend are configured; without either there is
+// nothing to check against or to keep the result in.
+func startHealthCheck(ctx context.Context, cfg *config.Config, deps rest.Deps) {
+	if deps.HealthCheck == nil {
+		log.Warn().Msg("Health check is off: it needs the database and the metrics backend")
+		return
+	}
+	h := cfg.Health
+	go deps.HealthCheck.Run(ctx, h.Interval, h.NodeInterval)
+	log.Info().Dur("vmInterval", h.Interval).Dur("nodeInterval", h.NodeInterval).Dur("staleAfter", h.StaleAfter).
+		Int("gatewayFiles", len(cfg.Backend.Gateways)).Msg("Health check started")
 }
 
 // newTargetSources registers the target source providers the configuration
@@ -134,6 +154,7 @@ func newDeps(cfg *config.Config, sources *monitoring.Registry[monitoring.TargetS
 		Collectors: []monitoring.CollectorKind{collector.Hostmetrics{}, collector.NvidiaGPU{}, collector.AMDGPU{}},
 		CollectorOptions: collector.Options{
 			TelemetryPort:   cfg.Collector.TelemetryPort,
+			SelfReportPort:  cfg.Collector.SelfReportPort,
 			StorageDir:      cfg.Collector.StorageDir,
 			WriteMode:       collector.WriteMode(cfg.Backend.WriteMode),
 			LogsEndpoints:   writeEndpoints(cfg.Backend.LogsWriteURLs, access),
@@ -156,6 +177,11 @@ func newDeps(cfg *config.Config, sources *monitoring.Registry[monitoring.TargetS
 		}
 		store := mapping.NewStore(db, tumblebug.ProviderName)
 		deps.Targets = store
+		hs, err := health.NewDBStore(db)
+		if err != nil {
+			return rest.Deps{}, err
+		}
+		deps.Health = hs
 		if deps.Source != nil {
 			deps.Syncer = mapping.NewSyncer(store, deps.Source, mapping.DefaultSyncPause)
 		}
@@ -167,6 +193,14 @@ func newDeps(cfg *config.Config, sources *monitoring.Registry[monitoring.TargetS
 	}
 	if b != nil {
 		deps.Backend = b
+	}
+	if deps.Health != nil && deps.Backend != nil && deps.Targets != nil {
+		h := cfg.Health
+		deps.HealthCheck = &health.Checker{
+			Backend: deps.Backend, Targets: deps.Targets, Store: deps.Health,
+			StaleAfter: h.StaleAfter, IngestWindow: h.IngestWindow, DropRatio: h.DropRatio,
+			ForgetAfter: h.ForgetAfter, RecoveryWindow: h.RecoveryWindow,
+		}
 	}
 	return deps, nil
 }
@@ -201,16 +235,25 @@ func newBackend(cfg *config.Config, cat monitoring.FieldCatalog, access monitori
 	case config.BackendVictoria:
 		return victoria.New(victoria.Config{
 			QueryURLs: bc.QueryURLs, Write: write, Timeout: bc.Timeout, ConnectTimeout: bc.ConnectTimeout, Limits: limits, Headers: headers,
-			TLS: tlsCfg, PartialResponse: bc.PartialResponse,
+			TLS: tlsCfg, PartialResponse: bc.PartialResponse, InsertMetricsURLs: bc.InsertMetricsURLs, Gateways: gateways(bc.Gateways), Extras: bc.ExtraComponentURLs,
 		}, cat)
 	case config.BackendThanos:
 		return thanos.New(thanos.Config{
 			QueryURLs: bc.QueryURLs, Write: write, Timeout: bc.Timeout, ConnectTimeout: bc.ConnectTimeout, Limits: limits, Headers: headers,
-			TLS: tlsCfg, PartialResponse: bc.PartialResponse,
+			TLS: tlsCfg, PartialResponse: bc.PartialResponse, Gateways: gateways(bc.Gateways), Extras: bc.ExtraComponentURLs,
 		}, cat)
 	default:
 		return nil, fmt.Errorf("unknown metrics backend %q", bc.Provider)
 	}
+}
+
+// gateways are the configured gateway files as the backends take them.
+func gateways(in []config.GatewayFile) []node.GatewayFile {
+	out := make([]node.GatewayFile, 0, len(in))
+	for _, g := range in {
+		out = append(out, node.GatewayFile{Bases: g.Bases, File: g.File})
+	}
+	return out
 }
 
 // writeEndpoints are the write addresses urls, each written to as access

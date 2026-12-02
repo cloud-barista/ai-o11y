@@ -11,8 +11,9 @@ import (
 )
 
 // openPaths are reachable without a token: readiness probes carry no
-// credentials.
-var openPaths = []string{BasePath + "/readyz"}
+// credentials, and the topology page holds no data (it asks for the token
+// and sends it with its API calls).
+var openPaths = []string{BasePath + "/readyz", BasePath + "/ui/topology"}
 
 // openPrefixes are the open path trees. The Swagger UI loads its assets from
 // here and asks for the token rather than holding it.

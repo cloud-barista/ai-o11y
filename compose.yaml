@@ -68,6 +68,15 @@ services:
       # would take everything twice, once through each gateway: samples are
       # merged as duplicates, log lines and spans would be kept twice.
       AIO11Y_BACKEND_WRITE_MODE: ${AIO11Y_BACKEND_WRITE_MODE:-failover}
+      # The health check reads each gateway's configuration for what is behind
+      # it (vmagents and vmselects, or relays and Queriers), and from there
+      # finds the rest (vminserts, vmstorages; the Thanos stores). Each file
+      # is paired with the addresses the gateway is reached at: the write
+      # address collectors use and the query address ai-o11y uses.
+      AIO11Y_BACKEND_GATEWAY_CONFIG: http://${AIO11Y_PUBLIC_HOST}:${GATEWAY_A_PORT:-14318}|http://gateway-a:8427=/etc/aio11y/gateway-a.yml,http://${AIO11Y_PUBLIC_HOST}:${GATEWAY_B_PORT:-14319}|http://gateway-b:8427=/etc/aio11y/gateway-b.yml
+    volumes:
+      - ./deploy/${COMPOSE_PROFILES}/gateway-a.yml:/etc/aio11y/gateway-a.yml:ro
+      - ./deploy/${COMPOSE_PROFILES}/gateway-b.yml:/etc/aio11y/gateway-b.yml:ro
     ports: ["${AIO11Y_PORT:-8094}:8094"]
     depends_on:
       mariadb: {condition: service_healthy}
@@ -225,6 +234,10 @@ services:
       - -remoteWrite.maxDiskUsagePerURL=${QUEUE_MAX:-1GB}
       - -opentelemetry.usePrometheusNaming
       - -opentelemetry.promoteScopeMetadata=false
+      # Names the remote write URLs in vmagent's metrics, which ai-o11y's
+      # health check reads to tell which vminsert each vmagent writes to
+      # (hidden by default). The URLs carry no credentials.
+      - -remoteWrite.showURL
     volumes: [vmagent-a:/queue]
     healthcheck:
       <<: *vm-health

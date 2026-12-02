@@ -1,7 +1,6 @@
 package collector
 
 import (
-	"context"
 	"flag"
 	"fmt"
 	"os"
@@ -217,9 +216,6 @@ func (fixedKind) AppliesTo(monitoring.Target) bool { return true }
 func (k fixedKind) Render(monitoring.Target) (monitoring.ConfigFragment, error) {
 	return k.frag, nil
 }
-func (fixedKind) Health(context.Context, monitoring.Target) (monitoring.CollectorHealth, error) {
-	return monitoring.CollectorHealth{}, nil
-}
 
 func gpuVM() monitoring.Target {
 	t := vm()
@@ -304,19 +300,30 @@ func TestAMDGPUAppliesTo(t *testing.T) {
 // TestRenderTelemetry: the collector's own metrics are off by default, so it
 // opens no port; a port turns them on, on localhost.
 func TestRenderTelemetry(t *testing.T) {
-	off, err := Render(vm(), kinds, endpoint, Options{})
+	// By default the collector serves its own metrics on localhost 18890,
+	// where its self receiver reads the families ai-o11y needs into the
+	// metrics pipeline; it pushes nothing.
+	def, err := Render(vm(), kinds, endpoint, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(off), "level: none") || strings.Contains(string(off), "port:") {
-		t.Errorf("default telemetry:\n%s", off)
+	for _, want := range []string{"level: basic", "self_telemetry:", "endpoint: http://127.0.0.1:18890/metrics", "port: 18890", "- self_telemetry",
+		"- otelcol_exporter_sent_metric_points\n", "- otelcol_exporter_queue_size"} {
+		if !strings.Contains(string(def), want) {
+			t.Errorf("default telemetry lacks %q:\n%s", want, def)
+		}
 	}
-	on, err := Render(vm(), kinds, endpoint, Options{TelemetryPort: 18889})
+	if strings.Contains(string(def), "periodic:") || strings.Count(string(def), "- pull:") != 1 {
+		t.Errorf("default telemetry pushes or serves more than the self port:\n%s", def)
+	}
+	on, err := Render(vm(), kinds, endpoint, Options{TelemetryPort: 18889, SelfReportPort: 24318})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(on), "port: 18889") || !strings.Contains(string(on), "host: 127.0.0.1") {
-		t.Errorf("telemetry on a port:\n%s", on)
+	for _, want := range []string{"port: 18889", "port: 24318", "endpoint: http://127.0.0.1:24318/metrics"} {
+		if !strings.Contains(string(on), want) {
+			t.Errorf("telemetry on ports lacks %q:\n%s", want, on)
+		}
 	}
 }
 

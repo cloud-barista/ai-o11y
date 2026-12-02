@@ -4,8 +4,10 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 
 	"go.yaml.in/yaml/v3"
@@ -82,6 +84,25 @@ const (
 	OTLPGRPCEndpoint = "127.0.0.1:4317"
 	OTLPHTTPEndpoint = "127.0.0.1:4318"
 )
+
+// SelfReceiver reads the collector's own metrics from its telemetry's
+// Prometheus endpoint on localhost (Options.SelfReportPort,
+// DefaultSelfReportPort when unset) into the metrics pipeline
+// (otelcol/receiver/selftelemetryreceiver).
+const (
+	SelfReceiver          = "self_telemetry"
+	DefaultSelfReportPort = 18890
+)
+
+// SelfMetrics are the collector's own metric families sent to the storage,
+// by the names its telemetry endpoint serves them under (counters without
+// _total, seen on v0.164): data points sent and refused per write address,
+// and the send queue. ai-o11y reads each collector's delivery from them.
+var SelfMetrics = []string{
+	"otelcol_exporter_sent_metric_points",
+	"otelcol_exporter_send_failed_metric_points",
+	"otelcol_exporter_queue_size",
+}
 
 // WritePasswordEnv is the environment variable on a collector's host that
 // holds the password of the write account (AIO11Y_BACKEND_WRITE_USERNAME).
@@ -167,6 +188,23 @@ func Render(t monitoring.Target, kinds []monitoring.CollectorKind, endpoints []m
 	if err := mergeInto(processors, map[string]any{MemoryLimiterProcessor: limiter, BatchProcessor: map[string]any{}}, "processor"); err != nil {
 		return nil, err
 	}
+	// The collector's own metrics (data points sent and failed per write
+	// address, the send queue) go through the metrics pipeline like any
+	// other, so they reach the storage with the target's entity id; ai-o11y
+	// reads the delivery of each collector from them.
+	selfPort := opts.SelfReportPort
+	if selfPort <= 0 {
+		selfPort = DefaultSelfReportPort
+	}
+	self := map[string]any{
+		"endpoint":            "http://" + net.JoinHostPort("127.0.0.1", strconv.Itoa(selfPort)) + "/metrics",
+		"collection_interval": DefaultInterval.String(),
+		"metrics":             selfMetrics(),
+	}
+	if err := mergeInto(receivers, map[string]any{SelfReceiver: self}, "receiver"); err != nil {
+		return nil, err
+	}
+
 	pipelineProcessors := slices.Sorted(maps.Keys(processors))
 	pipelineProcessors = slices.DeleteFunc(pipelineProcessors, func(p string) bool {
 		return p == MemoryLimiterProcessor || p == monitoring.IdentityProcessor || p == BatchProcessor
@@ -248,7 +286,7 @@ func Render(t monitoring.Target, kinds []monitoring.CollectorKind, endpoints []m
 		"processors": processors,
 		"exporters":  exporters,
 		"service": map[string]any{
-			"telemetry": telemetry(opts.TelemetryPort),
+			"telemetry": telemetry(opts.TelemetryPort, selfPort),
 			"pipelines": pipelines,
 		},
 	}
@@ -463,6 +501,10 @@ type Options struct {
 	// opens no port another collector on the host may already hold; nothing
 	// reads them yet.
 	TelemetryPort int
+	// SelfReportPort is the localhost port of the OTLP receiver the
+	// collector pushes its own metrics to every collection interval, so they
+	// are sent on with the host's metrics. Zero is DefaultSelfReportPort.
+	SelfReportPort int
 	// StorageDir is the directory on the collector's host its disk queue is
 	// kept in; the collector creates it. Empty is DefaultStorageDir. The logs
 	// and traces queues and the journal cursor are kept in its
@@ -491,15 +533,32 @@ const (
 	WriteAll WriteMode = "all"
 )
 
-// telemetry is the collector's own telemetry section.
-func telemetry(port int) map[string]any {
-	if port <= 0 {
-		return map[string]any{"metrics": map[string]any{"level": "none"}}
+func selfMetrics() []any {
+	out := make([]any, len(SelfMetrics))
+	for i, m := range SelfMetrics {
+		out[i] = m
 	}
-	return map[string]any{"metrics": map[string]any{
-		"level": "basic",
-		"readers": []any{map[string]any{"pull": map[string]any{"exporter": map[string]any{
-			"prometheus": map[string]any{"host": "127.0.0.1", "port": port},
-		}}}},
-	}}
+	return out
+}
+
+// telemetry is the collector's own telemetry section. Its metrics, at the
+// basic level, are served in Prometheus format on localhost selfPort, where
+// SelfReceiver reads them, and, when port is set to another port, also
+// there.
+//
+// The telemetry serves rather than pushes: a push to the collector's own
+// OTLP receiver fails when a configuration reload shuts the receiver down
+// first, and the collector then exits instead of reloading (seen on
+// v0.164).
+func telemetry(port, selfPort int) map[string]any {
+	pull := func(p int) any {
+		return map[string]any{"pull": map[string]any{"exporter": map[string]any{
+			"prometheus": map[string]any{"host": "127.0.0.1", "port": p},
+		}}}
+	}
+	readers := []any{pull(selfPort)}
+	if port > 0 && port != selfPort {
+		readers = append(readers, pull(port))
+	}
+	return map[string]any{"metrics": map[string]any{"level": "basic", "readers": readers}}
 }

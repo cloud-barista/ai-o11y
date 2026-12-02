@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI-O11y Topology</title>
+<!-- Temporary page: draws GET /aio11y/topology. No external resources. -->
+<style>
+  :root {
+    --bg: #f7f7f8; --panel: #fff; --text: #1d1d1f; --muted: #6b6b73; --line: #d4d4d8;
+    --up: #1f9d55; --down: #d93025; --unknown: #9a9aa3; --spark: #3b6fd8;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #151517; --panel: #1f1f22; --text: #ececf0; --muted: #9b9ba5; --line: #3a3a40; --spark: #7aa2f7; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.4 system-ui, sans-serif; }
+  header { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 12px 16px; background: var(--panel); border-bottom: 1px solid var(--line); }
+  header h1 { font-size: 16px; margin: 0 12px 0 0; }
+  input { padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text); min-width: 220px; }
+  button { padding: 6px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--text); cursor: pointer; }
+  #status { color: var(--muted); }
+  main { display: grid; grid-template-columns: 1fr 340px; gap: 12px; padding: 12px 16px; }
+  @media (max-width: 1000px) { main { grid-template-columns: 1fr; } }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+  #graph { overflow: auto; }
+  #side { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+  #detail, #events { padding: 12px; word-break: break-all; }
+  #detail h2, #events h2 { font-size: 14px; margin: 0 0 8px; }
+  #detail dl { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 4px 8px; }
+  #detail dt { color: var(--muted); }
+  #detail dd { margin: 0; }
+  #events ol { list-style: none; margin: 0; padding: 0; max-height: 360px; overflow: auto; font-size: 12px; }
+  #events li { padding: 4px 0; border-bottom: 1px solid var(--line); }
+  #events time { color: var(--muted); margin-right: 6px; }
+  .col-title { font-size: 12px; fill: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
+  .node rect.box { fill: var(--panel); stroke: var(--line); stroke-width: 1; cursor: pointer; }
+  .node.sel rect.box { stroke: var(--text); stroke-width: 2; }
+  .node text { font-size: 12px; fill: var(--text); pointer-events: none; }
+  .node text.sub { fill: var(--muted); font-size: 11px; }
+  .dot.up, .st.up { fill: var(--up); color: var(--up); } .dot.down, .st.down { fill: var(--down); color: var(--down); } .dot.unknown, .st.unknown { fill: var(--unknown); color: var(--unknown); }
+  .spark { fill: none; stroke: var(--spark); stroke-width: 1.2; }
+  .link { fill: none; stroke-width: 1.5; opacity: .7; }
+  .link.up { stroke: var(--up); } .link.down { stroke: var(--down); } .link.unknown { stroke: var(--unknown); }
+  .legend { display: flex; gap: 12px; color: var(--muted); font-size: 12px; }
+  .legend span::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 4px; vertical-align: -1px; }
+  .legend .up::before { background: var(--up); } .legend .down::before { background: var(--down); } .legend .unknown::before { background: var(--unknown); }
+</style>
+</head>
+<body>
+<header>
+  <h1>AI-O11y Topology</h1>
+  <input id="token" type="password" placeholder="API token (kept in this tab only)" autocomplete="off">
+  <button id="load">Load</button>
+  <span id="status"></span>
+  <span class="legend"><span class="up">up</span><span class="down">down</span><span class="unknown">unknown</span></span>
+</header>
+<main>
+  <div id="graph" class="card"><svg id="svg" xmlns="http://www.w3.org/2000/svg"></svg></div>
+  <div id="side">
+    <aside id="detail" class="card"><h2>Select a node</h2><p style="color:var(--muted)">Lines are connections a component or configuration names. The small graph in a box is its rate of received samples over the last minutes.</p></aside>
+    <section id="events" class="card"><h2>Status changes</h2><ol id="eventList"></ol></section>
+  </div>
+</main>
+<script>
+(function () {
+  "use strict";
+  var COLS = [["vm", "VM collectors"], ["write", "Write"], ["relay", "Relay"], ["store", "Storage nodes"], ["read", "Read"], ["query", "Query"], ["other", "Other"]];
+  var W = 190, H = 52, GAP = 12, PAD = 24, COLW = 230, SW = 70, SH = 18;
+  var tokenEl = document.getElementById("token"), statusEl = document.getElementById("status");
+  var svg = document.getElementById("svg"), detail = document.getElementById("detail"), eventList = document.getElementById("eventList");
+  var NS = "http://www.w3.org/2000/svg", data = null, selected = null, timer = null;
+
+  try { tokenEl.value = sessionStorage.getItem("aio11y-token") || ""; } catch (e) {}
+
+  function el(name, attrs, text) {
+    var n = document.createElementNS(NS, name);
+    for (var k in attrs) n.setAttribute(k, attrs[k]);
+    if (text != null) n.textContent = text;
+    return n;
+  }
+  function short(s, n) { return s.length > n ? s.slice(0, n - 1) + "…" : s; }
+  function label(n) {
+    var m = /^https?:\/\/([^/]+)/.exec(n.name || "");
+    if (!m) return n.name || n.id;
+    return n.kind === "write" || n.kind === "query" ? m[1] : m[1].replace(/:\d+$/, "");
+  }
+  function hhmmss(t) { return new Date(t).toLocaleTimeString(); }
+
+  function load() {
+    var token = tokenEl.value.trim();
+    try { sessionStorage.setItem("aio11y-token", token); } catch (e) {}
+    fetch("../topology", { headers: token ? { Authorization: "Bearer " + token } : {} })
+      .then(function (r) { return r.json().then(function (b) { return { ok: r.ok, body: b }; }); })
+      .then(function (r) {
+        if (!r.ok) { statusEl.textContent = r.body.message || "Request failed"; return; }
+        data = r.body;
+        statusEl.textContent = "Checked " + new Date(data.checkedAt).toLocaleString();
+        draw(); events();
+      })
+      .catch(function (e) { statusEl.textContent = "Request failed: " + e.message; });
+    clearTimeout(timer);
+    timer = setTimeout(load, 5000);
+  }
+
+  function spark(g, rates) {
+    if (!rates || rates.length < 2) return;
+    var max = 0, t0 = Date.parse(rates[0].t), t1 = Date.parse(rates[rates.length - 1].t);
+    rates.forEach(function (p) { if (p.v > max) max = p.v; });
+    if (t1 <= t0) return;
+    var d = rates.map(function (p, i) {
+      var x = W - SW - 8 + (Date.parse(p.t) - t0) / (t1 - t0) * SW;
+      var y = 8 + SH - (max > 0 ? p.v / max * SH : 0);
+      return (i ? "L" : "M") + x.toFixed(1) + "," + y.toFixed(1);
+    }).join(" ");
+    g.appendChild(el("path", { d: d, "class": "spark" }));
+  }
+
+  function draw() {
+    while (svg.firstChild) svg.removeChild(svg.firstChild);
+    var pos = {}, rows = 0, cols = COLS.filter(function (c) { return data.nodes.some(function (n) { return n.kind === c[0]; }); });
+    cols.forEach(function (col, i) {
+      var x = PAD + i * COLW;
+      svg.appendChild(el("text", { x: x, y: 18, "class": "col-title" }, col[1]));
+      var nodes = data.nodes.filter(function (n) { return n.kind === col[0]; });
+      rows = Math.max(rows, nodes.length);
+      nodes.forEach(function (n, j) { pos[n.id] = { x: x, y: PAD + 8 + j * (H + GAP) }; });
+    });
+    svg.setAttribute("width", PAD * 2 + Math.max(cols.length - 1, 0) * COLW + W);
+    svg.setAttribute("height", Math.max(PAD * 2 + 8 + rows * (H + GAP), 200));
+
+    data.links.forEach(function (l) {
+      var a = pos[l.from], b = pos[l.to];
+      if (!a || !b) return;
+      var x1 = a.x + W, y1 = a.y + H / 2, x2 = b.x, y2 = b.y + H / 2;
+      if (x2 < x1) { x1 = b.x + W; x2 = a.x; y1 = b.y + H / 2; y2 = a.y + H / 2; }
+      var mx = (x1 + x2) / 2;
+      var p = el("path", { d: "M" + x1 + "," + y1 + " C" + mx + "," + y1 + " " + mx + "," + y2 + " " + x2 + "," + y2, "class": "link " + l.status });
+      p.appendChild(el("title", {}, l.from + " → " + l.to + "\n" + l.status + (l.reason ? ": " + l.reason : "")));
+      svg.appendChild(p);
+    });
+
+    data.nodes.forEach(function (n) {
+      var p = pos[n.id];
+      if (!p) return;
+      var g = el("g", { "class": "node" + (selected === n.id ? " sel" : ""), transform: "translate(" + p.x + "," + p.y + ")" });
+      g.appendChild(el("rect", { width: W, height: H, rx: 6, "class": "box" }));
+      g.appendChild(el("circle", { cx: 14, cy: 16, r: 5, "class": "dot " + n.status }));
+      g.appendChild(el("text", { x: 26, y: 20 }, short(label(n), 16)));
+      var sub = [n.type, n.detail && n.detail.ingest_rate].filter(Boolean).join(" · ");
+      if (n.status !== "up" && n.reason) sub = n.reason;
+      g.appendChild(el("text", { x: 12, y: 40, "class": "sub" }, short(sub, 28)));
+      spark(g, n.rates);
+      g.addEventListener("click", function () { selected = n.id; show(n); draw(); });
+      svg.appendChild(g);
+    });
+    if (selected) {
+      var cur = data.nodes.filter(function (n) { return n.id === selected; })[0];
+      if (cur) show(cur);
+    }
+  }
+
+  function show(n) {
+    while (detail.firstChild) detail.removeChild(detail.firstChild);
+    var h = document.createElement("h2"); h.textContent = label(n); detail.appendChild(h);
+    var dl = document.createElement("dl");
+    function row(k, v) {
+      if (v == null || v === "") return;
+      var dt = document.createElement("dt"); dt.textContent = k;
+      var dd = document.createElement("dd"); dd.textContent = v;
+      dl.appendChild(dt); dl.appendChild(dd);
+    }
+    row("id", n.id); row("kind", n.kind); row("type", n.type); row("status", n.status); row("reason", n.reason);
+    row("since", n.since && new Date(n.since).toLocaleString());
+    Object.keys(n.detail || {}).sort().forEach(function (k) { row(k, n.detail[k]); });
+    data.links.filter(function (l) { return l.from === n.id || l.to === n.id; }).forEach(function (l) {
+      row(l.from === n.id ? "→ " + l.to : "← " + l.from, l.status + (l.reason ? ": " + l.reason : ""));
+    });
+    detail.appendChild(dl);
+  }
+
+  function events() {
+    while (eventList.firstChild) eventList.removeChild(eventList.firstChild);
+    (data.events || []).slice(0, 60).forEach(function (e) {
+      var li = document.createElement("li");
+      var t = document.createElement("time"); t.textContent = hhmmss(e.at); li.appendChild(t);
+      var name = document.createElement("span"); name.textContent = short(e.name || e.id, 40) + " ";
+      li.appendChild(name);
+      var st = document.createElement("b"); st.className = "st " + e.to; st.textContent = e.from === e.to ? e.to : e.from + " → " + e.to;
+      li.appendChild(st);
+      if (e.reason) { var r = document.createElement("div"); r.style.color = "var(--muted)"; r.textContent = e.reason; li.appendChild(r); }
+      eventList.appendChild(li);
+    });
+  }
+
+  document.getElementById("load").addEventListener("click", load);
+  tokenEl.addEventListener("keydown", function (e) { if (e.key === "Enter") load(); });
+  load();
+})();
+</script>
+</body>
+</html>

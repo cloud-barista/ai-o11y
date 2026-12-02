@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/cloud-barista/ai-o11y/internal/monitoring"
+	"github.com/cloud-barista/ai-o11y/internal/monitoring/backend/node"
 	"github.com/cloud-barista/ai-o11y/internal/monitoring/backend/promapi"
 	"github.com/cloud-barista/ai-o11y/internal/monitoring/backend/promql"
 )
@@ -57,6 +58,19 @@ type Config struct {
 	Headers map[string]string
 	// TLS is how https query addresses are verified.
 	TLS promapi.TLS
+	// InsertMetricsURLs are the /metrics addresses of a cluster's vminserts,
+	// such as "http://vminsert-1:8480/metrics", read by the health check for
+	// which vmstorage nodes each vminsert reaches. The query addresses
+	// cannot tell: a vmauth in front passes only the query paths. Empty
+	// leaves the storage nodes out of the health check.
+	InsertMetricsURLs []string
+	// Gateways are the vmauth configuration files of the gateways in front of
+	// the storage, each with the write and query addresses it is reached at.
+	// The health check reads them for the components behind each gateway.
+	Gateways []node.GatewayFile
+	// Extras are components the health check cannot find on its own, by
+	// their HTTP address; each is checked and shown.
+	Extras []string
 }
 
 // Backend implements monitoring.Backend over the VictoriaMetrics query API.
@@ -64,8 +78,12 @@ type Config struct {
 // (-dedup.minScrapeInterval), so no query parameter asks for it.
 type Backend struct {
 	*promql.Engine
-	write  []monitoring.Endpoint
-	client *promapi.Client
+	write    []monitoring.Endpoint
+	client   *promapi.Client
+	inserts  []string
+	gateways []node.GatewayFile
+	extras   []string
+	prober   *node.Prober
 }
 
 var _ monitoring.Backend = (*Backend)(nil)
@@ -111,7 +129,10 @@ func New(cfg Config, cat monitoring.FieldCatalog) (*Backend, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Backend{Engine: engine, write: write, client: client}, nil
+	return &Backend{
+		Engine: engine, write: write, client: client,
+		inserts: cfg.InsertMetricsURLs, gateways: cfg.Gateways, extras: cfg.Extras, prober: node.NewProber(),
+	}, nil
 }
 
 // WriteEndpoints implements monitoring.Backend.

@@ -1,5 +1,141 @@
 basePath: /aio11y
 definitions:
+  model.ComponentStatus:
+    properties:
+      checkedAt:
+        type: string
+      detail:
+        additionalProperties:
+          type: string
+        description: |-
+          Detail is what the check learned of the component, such as a VM's
+          last sample per collector (last_seen.<collector>), a node's current
+          rate of received samples (ingest_rate) or whether a node that came
+          back was sent what it missed (last_recovery).
+        type: object
+      id:
+        description: ID is the kind, a colon and the component's own name.
+        example: query:http://thanos-query-1:10902
+        type: string
+      kind:
+        description: |-
+          Kind is the column of the picture, in the order data flows: vm (a VM's
+          collector), write (a write address), relay (passes writes on, such as
+          a vmagent or vminsert), store (keeps samples: vmstorage, single-node
+          VictoriaMetrics, Prometheus, Thanos Receive), read (reads the storage
+          nodes: vmselect, Thanos Sidecar or Store Gateway), query (a query
+          address) or other (such as a Thanos Compactor).
+        enum:
+        - vm
+        - write
+        - relay
+        - store
+        - read
+        - query
+        - other
+        example: query
+        type: string
+      name:
+        description: 'Name is the component''s display name: a VM''s target name,
+          an address.'
+        example: http://thanos-query-1:10902
+        type: string
+      rates:
+        description: |-
+          Rates are the component's recent rates of received samples per
+          second, oldest first: a storage component's own counter, or for a
+          write address with none, what the collectors sent to it.
+        items:
+          $ref: '#/definitions/model.RatePoint'
+        type: array
+      reason:
+        description: Reason says why the component is not up.
+        example: no sample for 2m30s
+        type: string
+      since:
+        description: Since is when the component's status last changed.
+        type: string
+      status:
+        enum:
+        - up
+        - down
+        - unknown
+        example: up
+        type: string
+      type:
+        description: |-
+          Type is the program the component runs, such as vmagent or prometheus;
+          empty when it could not be told.
+        example: vmstorage
+        type: string
+    type: object
+  model.HealthEvent:
+    properties:
+      at:
+        type: string
+      from:
+        example: up
+        type: string
+      id:
+        type: string
+      kind:
+        type: string
+      name:
+        type: string
+      reason:
+        example: no samples arriving
+        type: string
+      to:
+        example: down
+        type: string
+    type: object
+  model.HealthResp:
+    properties:
+      checkedAt:
+        type: string
+      counts:
+        additionalProperties:
+          additionalProperties:
+            type: integer
+          type: object
+        description: Counts are the components per kind and status.
+        type: object
+      problems:
+        description: Problems are the components that are down or unknown.
+        items:
+          $ref: '#/definitions/model.ComponentStatus'
+        type: array
+      status:
+        description: |-
+          Status is down when any component is down, unknown when none is down
+          but some is unknown, up otherwise.
+        enum:
+        - up
+        - down
+        - unknown
+        example: up
+        type: string
+    type: object
+  model.LinkStatus:
+    properties:
+      from:
+        example: vm:node-uid-1
+        type: string
+      reason:
+        type: string
+      since:
+        type: string
+      status:
+        enum:
+        - up
+        - down
+        - unknown
+        example: up
+        type: string
+      to:
+        example: write:http://thanos-receive:19291/api/v1/otlp/v1/metrics
+        type: string
+    type: object
   model.MetricInfo:
     properties:
       area:
@@ -58,6 +194,14 @@ definitions:
         items:
           $ref: '#/definitions/model.ViewInfo'
         type: array
+    type: object
+  model.RatePoint:
+    properties:
+      t:
+        type: string
+      v:
+        example: 18.2
+        type: number
     type: object
   model.SimpleMsg:
     properties:
@@ -230,6 +374,24 @@ definitions:
           type: string
         type: array
     type: object
+  model.TopologyResp:
+    properties:
+      checkedAt:
+        type: string
+      events:
+        description: Events are the latest status changes, newest first.
+        items:
+          $ref: '#/definitions/model.HealthEvent'
+        type: array
+      links:
+        items:
+          $ref: '#/definitions/model.LinkStatus'
+        type: array
+      nodes:
+        items:
+          $ref: '#/definitions/model.ComponentStatus'
+        type: array
+    type: object
   model.ViewInfo:
     properties:
       description:
@@ -322,6 +484,37 @@ info:
   title: AI-MCMP AI-O11y Service (Prototype)
   version: 0.1.0
 paths:
+  /health:
+    get:
+      description: 'Summarize the last health check: the components of each kind (VM
+        collectors, write addresses, relays, storage nodes, readers, query addresses)
+        by status, and the ones that are down or unknown. The checks run on an interval
+        and save what they found; this reads that, it does not ask the storage.'
+      operationId: GetHealth
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.HealthResp'
+        "401":
+          description: Missing or wrong bearer token
+          schema:
+            $ref: '#/definitions/model.SimpleMsg'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.SimpleMsg'
+        "503":
+          description: Health check not running or not run yet
+          schema:
+            $ref: '#/definitions/model.SimpleMsg'
+      security:
+      - BearerAuth: []
+      summary: Get the monitoring health summary
+      tags:
+      - '[Health] Monitoring Health'
   /metrics:
     get:
       description: 'List the metric catalog: every field the API answers, with its
@@ -804,6 +997,40 @@ paths:
       summary: Sync targets with the management platform
       tags:
       - '[Monitoring] Targets'
+  /topology:
+    get:
+      description: 'Return the monitoring path as a graph from the last health check:
+        its components in columns in the order data flows (VM collectors, write addresses,
+        relays, storage nodes, readers, query addresses), the connections between
+        them that a component or configuration names as links, each with its status
+        and since when, the recent rates of received samples, and the latest status
+        changes. A storage node counts as down when its health address does not answer
+        or samples stop arriving at it.'
+      operationId: GetTopology
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.TopologyResp'
+        "401":
+          description: Missing or wrong bearer token
+          schema:
+            $ref: '#/definitions/model.SimpleMsg'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.SimpleMsg'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/model.SimpleMsg'
+      security:
+      - BearerAuth: []
+      summary: Get the monitoring topology
+      tags:
+      - '[Health] Monitoring Health'
 securityDefinitions:
   BearerAuth:
     description: '"Bearer <token>". Required on every route but readiness and this

@@ -45,6 +45,9 @@ services:
       - -remoteWrite.maxDiskUsagePerURL=${VMAGENT_MAX_DISK_PER_URL}
       - -opentelemetry.promoteScopeMetadata=${VMAGENT_OTLP_SCOPE_LABELS}
       - -opentelemetry.usePrometheusNaming
+      # Names the remote write URLs in vmagent's metrics for ai-o11y's health
+      # check (hidden by default). The URLs carry no credentials.
+      - -remoteWrite.showURL
     volumes: [vmagent:/buffer]
 
   # The entry point of collectors and ai-o11y (../vmauth.yml).

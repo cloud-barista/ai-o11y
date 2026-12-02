@@ -110,6 +110,10 @@ func (f *fakeBackend) SubTargets(context.Context, monitoring.Target, string) ([]
 	return f.subs, f.err
 }
 func (f *fakeBackend) Capabilities() monitoring.BackendCaps { return nil }
+func (f *fakeBackend) Health(context.Context) (monitoring.BackendHealth, error) {
+	return monitoring.BackendHealth{}, nil
+}
+func (f *fakeBackend) Deliveries(context.Context) ([]monitoring.Delivery, error) { return nil, nil }
 
 func newTestServer(t *testing.T, deps Deps) *Server {
 	t.Helper()

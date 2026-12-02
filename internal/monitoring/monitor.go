@@ -98,12 +98,6 @@ type ConfigFragment struct {
 	Pipelines  map[string]any
 }
 
-// CollectorHealth reports whether a collector for a target is delivering.
-type CollectorHealth struct {
-	Up     bool
-	Reason string
-}
-
 // CollectorKind turns a target into collector configuration. What a collector
 // collects is its own fixed list, not the metric catalog's: the catalog says
 // what is answered, the collector what is sent.
@@ -114,7 +108,6 @@ type CollectorKind interface {
 	Path() Path
 	AppliesTo(t Target) bool
 	Render(t Target) (ConfigFragment, error)
-	Health(ctx context.Context, t Target) (CollectorHealth, error)
 }
 
 // MetricKind says how a field relates to time, which decides how a query
@@ -368,6 +361,13 @@ type Backend interface {
 	// SubTargets lists the values of a sub-target kind the storage holds for
 	// a VM, such as its disks.
 	SubTargets(ctx context.Context, t Target, kind string) ([]string, error)
+	// Health reports the storage's own components and how they are linked,
+	// as far as the storage tells.
+	Health(ctx context.Context) (BackendHealth, error)
+	// Deliveries reports, per VM, what the storage holds of its collector's
+	// sending: the last sample of each collector and the collector's own
+	// counts of points sent and failed per write address.
+	Deliveries(ctx context.Context) ([]Delivery, error)
 	Capabilities() BackendCaps
 }
 
