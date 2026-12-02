@@ -35,8 +35,13 @@ func NewStore(db *gorm.DB, platform string) *Store {
 	return &Store{db: db, platform: platform, now: func() time.Time { return time.Now().UTC() }}
 }
 
+// LabelPrefix starts the attributes users set (SetLabels) rather than the
+// platform: a Save, which writes the platform's description, keeps them.
+const LabelPrefix = "label."
+
 // Save stores t as the platform describes it now, replacing what was stored
-// for its key. The time it was first saved is kept.
+// for its key, except the labels users set (LabelPrefix) that t does not
+// name. The time it was first saved is kept.
 func (s *Store) Save(ctx context.Context, t monitoring.Target) error {
 	if err := t.Validate(); err != nil {
 		return fmt.Errorf("%w: %w", ErrInvalidTarget, err)
@@ -59,7 +64,19 @@ func (s *Store) Save(ctx context.Context, t monitoring.Target) error {
 		}).Create(&row).Error; err != nil {
 			return fmt.Errorf("failed to save target %q: %w", t.EntityID, err)
 		}
-		if err := tx.Where("entity_id = ?", t.EntityID).Delete(&attributeRow{}).Error; err != nil {
+		var given []string
+		for k := range t.Extra {
+			if strings.HasPrefix(k, LabelPrefix) {
+				given = append(given, k)
+			}
+		}
+		del := tx.Where("entity_id = ?", t.EntityID)
+		if len(given) > 0 {
+			del = del.Where("attr NOT LIKE ? OR attr IN ?", LabelPrefix+"%", given)
+		} else {
+			del = del.Where("attr NOT LIKE ?", LabelPrefix+"%")
+		}
+		if err := del.Delete(&attributeRow{}).Error; err != nil {
 			return fmt.Errorf("failed to replace attributes of target %q: %w", t.EntityID, err)
 		}
 		if attrs := attributeRows(t); len(attrs) > 0 {
@@ -68,6 +85,48 @@ func (s *Store) Save(ctx context.Context, t monitoring.Target) error {
 			}
 		}
 		return nil
+	})
+}
+
+// SetLabels sets and removes users' labels of the target with key, by their
+// names without LabelPrefix. The target must be stored.
+func (s *Store) SetLabels(ctx context.Context, key string, set map[string]string, remove []string) error {
+	for k, v := range set {
+		name := LabelPrefix + k
+		if k == "" || utf8.RuneCountInString(name) > maxKey || v == "" || utf8.RuneCountInString(v) > maxLong {
+			return fmt.Errorf("%w: label %q must be named, up to %d characters with its prefix, and its value 1 to %d", ErrInvalidTarget, k, maxKey, maxLong)
+		}
+	}
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var n int64
+		if err := tx.Model(&targetRow{}).Where("entity_id = ?", key).Count(&n).Error; err != nil {
+			return fmt.Errorf("failed to read target %q: %w", key, err)
+		}
+		if n == 0 {
+			return fmt.Errorf("target %q: %w", key, monitoring.ErrTargetNotFound)
+		}
+		names := make([]string, 0, len(set)+len(remove))
+		for k := range set {
+			names = append(names, LabelPrefix+k)
+		}
+		for _, k := range remove {
+			names = append(names, LabelPrefix+k)
+		}
+		if len(names) > 0 {
+			if err := tx.Where("entity_id = ? AND attr IN ?", key, names).Delete(&attributeRow{}).Error; err != nil {
+				return fmt.Errorf("failed to replace labels of target %q: %w", key, err)
+			}
+		}
+		rows := make([]attributeRow, 0, len(set))
+		for _, k := range slices.Sorted(maps.Keys(set)) {
+			rows = append(rows, attributeRow{EntityID: key, Attr: LabelPrefix + k, Value: set[k]})
+		}
+		if len(rows) > 0 {
+			if err := tx.Create(&rows).Error; err != nil {
+				return fmt.Errorf("failed to save labels of target %q: %w", key, err)
+			}
+		}
+		return tx.Model(&targetRow{}).Where("entity_id = ?", key).Update("updated_at", s.now()).Error
 	})
 }
 

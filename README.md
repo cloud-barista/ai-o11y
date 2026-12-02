@@ -32,6 +32,8 @@ CB-Tumblebug ──(targets)──▶ ai-o11y ──(PromQL)──▶ Thanos / V
 | `internal/monitoring/collector` | Renders the collector configuration of a target. |
 | `internal/monitoring/health` | Health check on two intervals: the storage's components (health address, samples arriving, recovery after a cut) and each VM's collector, saved in MariaDB (`health_status`, `health_event`) for the health and topology routes. |
 | `internal/monitoring/backend/node` | What the backends share to find and check the storage's components: health and metrics requests, telling the program from its metrics, reading a vmauth gateway's configuration. |
+| `internal/deploy` | Collector install, configuration and removal on VMs through Semaphore, as jobs: the VM's SSH access read for one run (`AccessSource`, CB-Tumblebug today), one-run tokens, and the Semaphore client (`internal/deploy/semaphore`, from ai-app). |
+| `deploy/ansible` | The collector playbooks Semaphore runs (`collector-install.yml`, `collector-config.yml`, `collector-uninstall.yml`), with `otelcol/install` mounted as `collector/`. |
 | `otelcol/` | The collector, built with the OpenTelemetry Collector Builder, and its own components (`otelcol/receiver/nvidiagpureceiver`, `otelcol/receiver/amdgpureceiver`, `otelcol/receiver/selftelemetryreceiver`). Not part of the service's Go module. |
 | `otelcol/cmd/aio11y-gpm` | Helper the NVIDIA GPU receiver runs to read NVML GPM (SM utilization per MIG instance); a separate executable because opening NVML links libc and the collector stays static. |
 
@@ -81,9 +83,25 @@ All routes are under `/aio11y` and, when `AIO11Y_AUTH_TOKEN` is set, need
 | `GET /health` | Summary of the last health check: components per kind by status, and the ones down or unknown. |
 | `GET /topology` | The monitoring path as a graph in columns (VM collectors, write addresses, relays, storage nodes, readers, query addresses) with the status of each node and link, recent rates of received samples, and the latest status changes. |
 | `GET /ui/topology` | A temporary page that draws `/topology` (it asks for the API token). |
+| `PATCH /targets/{targetId}/labels` | Set and remove a target's labels (`label.<name>`): queries select by them at once (`select.label.team=a`); a sync or reinstall keeps them. |
+| `POST /targets/{targetId}/agent` · `POST /targets/{targetId}/agent/config` · `DELETE /targets/{targetId}/agent` | Install the collector on the target's VM, have it fetch its configuration and reload it in place (no restart), or remove it; each runs in the background through Semaphore and answers a job. |
+| `GET /jobs/{jobId}` · `GET /targets/{targetId}/jobs` | A deploy job: status, Semaphore task, the end of the playbook's log. |
+| `GET /agent/binary/{platform}` | The collector built into the image (`linux-amd64`, `linux-arm64`); open. |
+| `GET /agent/secrets` | The backend write password or token for an install run (ai-o11y's token or a run token). |
 | `GET /readyz` | Readiness. |
 
 ## Known limits
+
+- **Collector deployment**: `AIO11Y_DEPLOY_SEMAPHORE_URL` turns it on, with
+  `AIO11Y_DEPLOY_PUBLIC_URL` (how VMs reach ai-o11y). The VM is reached with
+  the SSH key CB-Tumblebug holds for its node (public IP, else private IP),
+  read for each run and registered in Semaphore for that run only, as ai-app
+  does; ai-o11y keeps no keys, so only CB-Tumblebug's VMs can be installed on.
+  A run passes the VM a token of its own (Semaphore keeps a task's variables),
+  which opens registration, the configuration and `/agent/secrets` for its
+  target only and ends with the run (45 minutes at most). One job runs per
+  target at a time. `AIO11Y_DEPLOY_WRITE_PASSWORD` / `_WRITE_TOKEN` are handed
+  to the collector when the backend needs them.
 
 - **Health check**: the storage's components are checked every
   `AIO11Y_HEALTH_NODE_INTERVAL` (5s), the VMs' collectors every
@@ -164,9 +182,15 @@ All routes are under `/aio11y` and, when `AIO11Y_AUTH_TOKEN` is set, need
   `otlp.translation_strategy`, VictoriaMetrics with
   `-opentelemetry.usePrometheusNaming`. A Thanos Receive stores the same names;
   ai-o11y has not been run against one yet.
-  `AIO11Y_BACKEND_PARTIAL_RESPONSE` is off for now and applies to Thanos only;
-  a VictoriaMetrics cluster's vmselect answers partially unless started with
-  `-search.denyPartialResponse`.
+  `AIO11Y_BACKEND_PARTIAL_RESPONSE` is off by default: a query fails when a
+  store does not answer (Thanos `partial_response=false`, VictoriaMetrics
+  `deny_partial_response=1` on every query, so a cluster's vmselect needs no
+  `-search.denyPartialResponse`). A Thanos Querier drops a store it cannot
+  reach after `--store.unhealthy-timeout` (5m), and one cut off from all its
+  stores then answers empty rather than failing, so ai-o11y does not move to
+  the next query address; `THANOS_ENDPOINT_STRICT=true` in the compose files
+  keeps the stores listed (strict endpoints), at the cost of every query
+  failing while any store is down, a replica included.
 - **Write failover**: with several `AIO11Y_BACKEND_WRITE_URL`s and
   `AIO11Y_BACKEND_WRITE_MODE=failover` only the last address has the disk
   queue: while every address fails, samples wait there and go to the last

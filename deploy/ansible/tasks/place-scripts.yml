@@ -1,0 +1,17 @@
+# Copies install.sh, uninstall.sh and the unit to the VM. Included by the
+# collector playbooks.
+- name: Create the install folder
+  ansible.builtin.file:
+    path: "{{ install_dir }}"
+    state: directory
+    mode: "0700"
+
+- name: Copy the install scripts and the unit
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/collector/{{ item.name }}"
+    dest: "{{ install_dir }}/{{ item.name }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - {name: install.sh, mode: "0755"}
+    - {name: uninstall.sh, mode: "0755"}
+    - {name: aio11y-otelcol.service, mode: "0644"}

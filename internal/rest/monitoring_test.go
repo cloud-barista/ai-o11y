@@ -29,6 +29,24 @@ func (m *memStore) Save(_ context.Context, t monitoring.Target) error {
 	return nil
 }
 
+func (m *memStore) SetLabels(_ context.Context, key string, set map[string]string, remove []string) error {
+	t, ok := m.targets[key]
+	if !ok {
+		return monitoring.ErrTargetNotFound
+	}
+	if t.Extra == nil {
+		t.Extra = map[string]string{}
+	}
+	for k, v := range set {
+		t.Extra["label."+k] = v
+	}
+	for _, k := range remove {
+		delete(t.Extra, "label."+k)
+	}
+	m.targets[key] = t
+	return nil
+}
+
 func (m *memStore) Delete(_ context.Context, key string) error {
 	delete(m.targets, key)
 	return nil

@@ -1,5 +1,12 @@
 basePath: /aio11y
 definitions:
+  model.AgentSecretsResp:
+    properties:
+      writePassword:
+        type: string
+      writeToken:
+        type: string
+    type: object
   model.ComponentStatus:
     properties:
       checkedAt:
@@ -115,6 +122,66 @@ definitions:
         - unknown
         example: up
         type: string
+    type: object
+  model.JobInfo:
+    properties:
+      action:
+        description: |-
+          Action is install, config (fetch the configuration again and reload)
+          or uninstall.
+        enum:
+        - install
+        - config
+        - uninstall
+        example: install
+        type: string
+      error:
+        description: Error says why a failed job failed.
+        type: string
+      finishedAt:
+        type: string
+      id:
+        example: 5f0c2a1e-8b9d-4c3e-9f1a-2b3c4d5e6f70
+        type: string
+      output:
+        description: Output is the end of the playbook's log.
+        items:
+          type: string
+        type: array
+      startedAt:
+        type: string
+      status:
+        enum:
+        - running
+        - success
+        - failed
+        example: running
+        type: string
+      targetId:
+        example: d44ikdomt0tac4ejrmmg
+        type: string
+      taskId:
+        description: TaskID is the Semaphore task, 0 when none started.
+        example: 12
+        type: integer
+    type: object
+  model.JobListResp:
+    properties:
+      jobs:
+        items:
+          $ref: '#/definitions/model.JobInfo'
+        type: array
+    type: object
+  model.LabelsReq:
+    properties:
+      remove:
+        items:
+          type: string
+        type: array
+      set:
+        additionalProperties:
+          type: string
+        type: object
     type: object
   model.LinkStatus:
     properties:
@@ -484,6 +551,61 @@ info:
   title: AI-MCMP AI-O11y Service (Prototype)
   version: 0.1.0
 paths:
+  /agent/binary/{platform}:
+    get:
+      description: 'Download the collector binary built into this server for a platform
+        (linux-amd64, linux-arm64). Open: the binary holds no secret, and install.sh
+        downloads it without a token.'
+      operationId: GetAgentBinary
+      parameters:
+      - description: Platform
+        enum:
+        - linux-amd64
+        - linux-arm64
+        in: path
+        name: platform
+        required: true
+        type: string
+      produces:
+      - application/octet-stream
+      responses:
+        "200":
+          description: OK
+          schema:
+            type: file
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.SimpleMsg'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/model.SimpleMsg'
+      summary: Download the collector
+      tags:
+      - '[Deploy] Collector'
+  /agent/secrets:
+    get:
+      description: The backend write password or token (AIO11Y_BACKEND_WRITE_PASSWORD,
+        AIO11Y_BACKEND_WRITE_TOKEN), for an install run to give the collector. Answered
+        to ai-o11y's token or a run token.
+      operationId: GetAgentSecrets
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.AgentSecretsResp'
+        "401":
+          description: Missing or wrong bearer token
+          schema:
+            $ref: '#/definitions/model.SimpleMsg'
+      security:
+      - BearerAuth: []
+      summary: Get what collectors write with
+      tags:
+      - '[Deploy] Collector'
   /health:
     get:
       description: 'Summarize the last health check: the components of each kind (VM
@@ -515,6 +637,45 @@ paths:
       summary: Get the monitoring health summary
       tags:
       - '[Health] Monitoring Health'
+  /jobs/{jobId}:
+    get:
+      description: 'Get a collector install, configuration or removal job: its status,
+        Semaphore task and the end of the playbook''s log.'
+      operationId: GetJob
+      parameters:
+      - description: Job id
+        in: path
+        name: jobId
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.JobInfo'
+        "401":
+          description: Missing or wrong bearer token
+          schema:
+            $ref: '#/definitions/model.SimpleMsg'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/model.SimpleMsg'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.SimpleMsg'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/model.SimpleMsg'
+      security:
+      - BearerAuth: []
+      summary: Get a deploy job
+      tags:
+      - '[Deploy] Collector'
   /metrics:
     get:
       description: 'List the metric catalog: every field the API answers, with its
@@ -823,6 +984,141 @@ paths:
       summary: Get a target
       tags:
       - '[Monitoring] Targets'
+  /targets/{targetId}/agent:
+    delete:
+      description: Stop and remove the collector, its configuration and disk queue
+        from the target's VM, in the background. The target stays registered and its
+        stored series stay in the backend. Poll the job for the outcome.
+      operationId: DeleteTargetAgent
+      parameters:
+      - description: Target id (CB-Tumblebug node Uid)
+        in: path
+        name: targetId
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "202":
+          description: Accepted
+          schema:
+            $ref: '#/definitions/model.JobInfo'
+        "401":
+          description: Missing or wrong bearer token
+          schema:
+            $ref: '#/definitions/model.SimpleMsg'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/model.SimpleMsg'
+        "409":
+          description: A job is already running on the target
+          schema:
+            $ref: '#/definitions/model.SimpleMsg'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.SimpleMsg'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/model.SimpleMsg'
+      security:
+      - BearerAuth: []
+      summary: Remove the collector from a target's VM
+      tags:
+      - '[Deploy] Collector'
+    post:
+      description: 'Install (or reinstall) the collector on the target''s VM through
+        Semaphore, in the background: the VM is reached with the SSH key CB-Tumblebug
+        holds for it, which is registered in Semaphore for this run only. The VM registers
+        itself, fetches its configuration and downloads the collector from ai-o11y
+        (AIO11Y_PUBLIC_URL), with a token that opens only those routes and ends with
+        the run. Poll the job for the outcome.'
+      operationId: PostTargetAgent
+      parameters:
+      - description: Target id (CB-Tumblebug node Uid)
+        in: path
+        name: targetId
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "202":
+          description: Accepted
+          schema:
+            $ref: '#/definitions/model.JobInfo'
+        "401":
+          description: Missing or wrong bearer token
+          schema:
+            $ref: '#/definitions/model.SimpleMsg'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/model.SimpleMsg'
+        "409":
+          description: A job is already running on the target
+          schema:
+            $ref: '#/definitions/model.SimpleMsg'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.SimpleMsg'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/model.SimpleMsg'
+      security:
+      - BearerAuth: []
+      summary: Install the collector on a target's VM
+      tags:
+      - '[Deploy] Collector'
+  /targets/{targetId}/agent/config:
+    post:
+      description: Have the collector on the target's VM fetch its configuration again
+        and reload it in place (SIGHUP), without a restart, in the background. The
+        new configuration is validated on the VM first; one that does not validate
+        leaves the running one. Poll the job for the outcome.
+      operationId: PostTargetAgentConfig
+      parameters:
+      - description: Target id (CB-Tumblebug node Uid)
+        in: path
+        name: targetId
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "202":
+          description: Accepted
+          schema:
+            $ref: '#/definitions/model.JobInfo'
+        "401":
+          description: Missing or wrong bearer token
+          schema:
+            $ref: '#/definitions/model.SimpleMsg'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/model.SimpleMsg'
+        "409":
+          description: A job is already running on the target
+          schema:
+            $ref: '#/definitions/model.SimpleMsg'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.SimpleMsg'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/model.SimpleMsg'
+      security:
+      - BearerAuth: []
+      summary: Apply a target's collector configuration
+      tags:
+      - '[Deploy] Collector'
   /targets/{targetId}/collectorConfig:
     get:
       description: 'Render the OpenTelemetry Collector configuration the target''s
@@ -861,6 +1157,92 @@ paths:
       security:
       - BearerAuth: []
       summary: Get a target's collector configuration
+      tags:
+      - '[Monitoring] Targets'
+  /targets/{targetId}/jobs:
+    get:
+      description: List the collector jobs of a target, newest first (up to 50).
+      operationId: GetTargetJobs
+      parameters:
+      - description: Target id (CB-Tumblebug node Uid)
+        in: path
+        name: targetId
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.JobListResp'
+        "401":
+          description: Missing or wrong bearer token
+          schema:
+            $ref: '#/definitions/model.SimpleMsg'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.SimpleMsg'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/model.SimpleMsg'
+      security:
+      - BearerAuth: []
+      summary: List a target's deploy jobs
+      tags:
+      - '[Deploy] Collector'
+  /targets/{targetId}/labels:
+    patch:
+      consumes:
+      - application/json
+      description: 'Set and remove a target''s labels. A label is the attribute label.<name>:
+        queries select by it at once (select.label.<name>=<value>), with no change
+        on the VM, and it stays when the platform describes the target again.'
+      operationId: PatchTargetLabels
+      parameters:
+      - description: Target id (CB-Tumblebug node Uid)
+        in: path
+        name: targetId
+        required: true
+        type: string
+      - description: Labels to set and remove
+        in: body
+        name: labels
+        required: true
+        schema:
+          $ref: '#/definitions/model.LabelsReq'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.TargetInfo'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.SimpleMsg'
+        "401":
+          description: Missing or wrong bearer token
+          schema:
+            $ref: '#/definitions/model.SimpleMsg'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/model.SimpleMsg'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.SimpleMsg'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/model.SimpleMsg'
+      security:
+      - BearerAuth: []
+      summary: Set a target's labels
       tags:
       - '[Monitoring] Targets'
   /targets/{targetId}/metrics:

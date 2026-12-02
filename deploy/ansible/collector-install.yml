@@ -1,0 +1,88 @@
+# Installs (or reinstalls) the ai-o11y collector on the VM with install.sh.
+#
+# Extra vars (passed by ai-o11y as the Semaphore task environment):
+#   aio11y_server  how the VM reaches ai-o11y (AIO11Y_DEPLOY_PUBLIC_URL)
+#   aio11y_token   a token for this run only: it opens the routes install.sh
+#                  reads (registration, the configuration, the write secrets)
+#                  and ends with the run, so ai-o11y's own token never reaches
+#                  Semaphore
+#   ns_id, infra_id, node_id
+#                  the VM's CB-Tumblebug names, which install.sh registers it by
+#   target_id, job_id
+#                  shown with the task in Semaphore; not used on the VM
+#
+# install.sh, uninstall.sh and the unit come from ../../otelcol/install,
+# mounted at collector/ next to this file. The collector binary is downloaded
+# from ai-o11y for the VM's platform.
+- name: Install the ai-o11y collector
+  hosts: all
+  become: true
+  gather_facts: false
+  vars:
+    install_dir: /opt/aio11y-install
+    names: '^[A-Za-z0-9._-]+$'
+  tasks:
+    - name: Check the required variables
+      ansible.builtin.assert:
+        that:
+          - aio11y_server is defined and aio11y_server is match('^https?://[^\s]+$')
+          - aio11y_token is defined and aio11y_token | length > 0
+          - ns_id is defined and ns_id is match(names)
+          - infra_id is defined and infra_id is match(names)
+          - node_id is defined and node_id is match(names)
+        fail_msg: aio11y_server, aio11y_token, ns_id, infra_id and node_id are required
+        quiet: true
+
+    - name: Read the VM's architecture
+      ansible.builtin.command:
+        argv: [uname, -m]
+      register: machine
+      changed_when: false
+
+    - name: Work out the collector's platform
+      ansible.builtin.set_fact:
+        platform: "linux-{{ {'x86_64': 'amd64', 'aarch64': 'arm64'}[machine.stdout] | default('unsupported') }}"
+
+    - name: Check the platform
+      ansible.builtin.assert:
+        that: platform != 'linux-unsupported'
+        fail_msg: "no collector is built for {{ machine.stdout }}"
+        quiet: true
+
+    - name: Place the install scripts
+      ansible.builtin.include_tasks: tasks/place-scripts.yml
+
+    - name: Read what the collector writes to the backend with
+      ansible.builtin.uri:
+        url: "{{ aio11y_server }}/aio11y/agent/secrets"
+        headers:
+          Authorization: "Bearer {{ aio11y_token }}"
+        return_content: true
+      register: secrets
+      no_log: true
+
+    - name: Run install.sh
+      ansible.builtin.command:
+        argv:
+          - "{{ install_dir }}/install.sh"
+          - --server
+          - "{{ aio11y_server }}"
+          - --ns
+          - "{{ ns_id }}"
+          - --infra
+          - "{{ infra_id }}"
+          - --node
+          - "{{ node_id }}"
+          - --binary-url
+          - "{{ aio11y_server }}/aio11y/agent/binary/{{ platform }}"
+        chdir: "{{ install_dir }}"
+      environment:
+        AIO11Y_AUTH_TOKEN: "{{ aio11y_token }}"
+        AIO11Y_WRITE_PASSWORD: "{{ secrets.json.writePassword | default('') }}"
+        AIO11Y_WRITE_TOKEN: "{{ secrets.json.writeToken | default('') }}"
+      register: install
+      changed_when: true
+
+    - name: Show the install output
+      ansible.builtin.debug:
+        var: install.stdout_lines

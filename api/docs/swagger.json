@@ -12,6 +12,84 @@
     },
     "basePath": "/aio11y",
     "paths": {
+        "/agent/binary/{platform}": {
+            "get": {
+                "description": "Download the collector binary built into this server for a platform (linux-amd64, linux-arm64). Open: the binary holds no secret, and install.sh downloads it without a token.",
+                "produces": [
+                    "application/octet-stream"
+                ],
+                "tags": [
+                    "[Deploy] Collector"
+                ],
+                "summary": "Download the collector",
+                "operationId": "GetAgentBinary",
+                "parameters": [
+                    {
+                        "enum": [
+                            "linux-amd64",
+                            "linux-arm64"
+                        ],
+                        "type": "string",
+                        "description": "Platform",
+                        "name": "platform",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "file"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/model.SimpleMsg"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/model.SimpleMsg"
+                        }
+                    }
+                }
+            }
+        },
+        "/agent/secrets": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The backend write password or token (AIO11Y_BACKEND_WRITE_PASSWORD, AIO11Y_BACKEND_WRITE_TOKEN), for an install run to give the collector. Answered to ai-o11y's token or a run token.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "[Deploy] Collector"
+                ],
+                "summary": "Get what collectors write with",
+                "operationId": "GetAgentSecrets",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/model.AgentSecretsResp"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or wrong bearer token",
+                        "schema": {
+                            "$ref": "#/definitions/model.SimpleMsg"
+                        }
+                    }
+                }
+            }
+        },
         "/health": {
             "get": {
                 "security": [
@@ -49,6 +127,65 @@
                     },
                     "503": {
                         "description": "Health check not running or not run yet",
+                        "schema": {
+                            "$ref": "#/definitions/model.SimpleMsg"
+                        }
+                    }
+                }
+            }
+        },
+        "/jobs/{jobId}": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Get a collector install, configuration or removal job: its status, Semaphore task and the end of the playbook's log.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "[Deploy] Collector"
+                ],
+                "summary": "Get a deploy job",
+                "operationId": "GetJob",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Job id",
+                        "name": "jobId",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/model.JobInfo"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or wrong bearer token",
+                        "schema": {
+                            "$ref": "#/definitions/model.SimpleMsg"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/model.SimpleMsg"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/model.SimpleMsg"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
                         "schema": {
                             "$ref": "#/definitions/model.SimpleMsg"
                         }
@@ -554,6 +691,199 @@
                 }
             }
         },
+        "/targets/{targetId}/agent": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Install (or reinstall) the collector on the target's VM through Semaphore, in the background: the VM is reached with the SSH key CB-Tumblebug holds for it, which is registered in Semaphore for this run only. The VM registers itself, fetches its configuration and downloads the collector from ai-o11y (AIO11Y_PUBLIC_URL), with a token that opens only those routes and ends with the run. Poll the job for the outcome.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "[Deploy] Collector"
+                ],
+                "summary": "Install the collector on a target's VM",
+                "operationId": "PostTargetAgent",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Target id (CB-Tumblebug node Uid)",
+                        "name": "targetId",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "202": {
+                        "description": "Accepted",
+                        "schema": {
+                            "$ref": "#/definitions/model.JobInfo"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or wrong bearer token",
+                        "schema": {
+                            "$ref": "#/definitions/model.SimpleMsg"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/model.SimpleMsg"
+                        }
+                    },
+                    "409": {
+                        "description": "A job is already running on the target",
+                        "schema": {
+                            "$ref": "#/definitions/model.SimpleMsg"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/model.SimpleMsg"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/model.SimpleMsg"
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Stop and remove the collector, its configuration and disk queue from the target's VM, in the background. The target stays registered and its stored series stay in the backend. Poll the job for the outcome.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "[Deploy] Collector"
+                ],
+                "summary": "Remove the collector from a target's VM",
+                "operationId": "DeleteTargetAgent",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Target id (CB-Tumblebug node Uid)",
+                        "name": "targetId",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "202": {
+                        "description": "Accepted",
+                        "schema": {
+                            "$ref": "#/definitions/model.JobInfo"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or wrong bearer token",
+                        "schema": {
+                            "$ref": "#/definitions/model.SimpleMsg"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/model.SimpleMsg"
+                        }
+                    },
+                    "409": {
+                        "description": "A job is already running on the target",
+                        "schema": {
+                            "$ref": "#/definitions/model.SimpleMsg"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/model.SimpleMsg"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/model.SimpleMsg"
+                        }
+                    }
+                }
+            }
+        },
+        "/targets/{targetId}/agent/config": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Have the collector on the target's VM fetch its configuration again and reload it in place (SIGHUP), without a restart, in the background. The new configuration is validated on the VM first; one that does not validate leaves the running one. Poll the job for the outcome.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "[Deploy] Collector"
+                ],
+                "summary": "Apply a target's collector configuration",
+                "operationId": "PostTargetAgentConfig",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Target id (CB-Tumblebug node Uid)",
+                        "name": "targetId",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "202": {
+                        "description": "Accepted",
+                        "schema": {
+                            "$ref": "#/definitions/model.JobInfo"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or wrong bearer token",
+                        "schema": {
+                            "$ref": "#/definitions/model.SimpleMsg"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/model.SimpleMsg"
+                        }
+                    },
+                    "409": {
+                        "description": "A job is already running on the target",
+                        "schema": {
+                            "$ref": "#/definitions/model.SimpleMsg"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/model.SimpleMsg"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/model.SimpleMsg"
+                        }
+                    }
+                }
+            }
+        },
         "/targets/{targetId}/collectorConfig": {
             "get": {
                 "security": [
@@ -584,6 +914,136 @@
                         "description": "Collector configuration (YAML)",
                         "schema": {
                             "type": "string"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or wrong bearer token",
+                        "schema": {
+                            "$ref": "#/definitions/model.SimpleMsg"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/model.SimpleMsg"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/model.SimpleMsg"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/model.SimpleMsg"
+                        }
+                    }
+                }
+            }
+        },
+        "/targets/{targetId}/jobs": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "List the collector jobs of a target, newest first (up to 50).",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "[Deploy] Collector"
+                ],
+                "summary": "List a target's deploy jobs",
+                "operationId": "GetTargetJobs",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Target id (CB-Tumblebug node Uid)",
+                        "name": "targetId",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/model.JobListResp"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or wrong bearer token",
+                        "schema": {
+                            "$ref": "#/definitions/model.SimpleMsg"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/model.SimpleMsg"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/model.SimpleMsg"
+                        }
+                    }
+                }
+            }
+        },
+        "/targets/{targetId}/labels": {
+            "patch": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Set and remove a target's labels. A label is the attribute label.\u003cname\u003e: queries select by it at once (select.label.\u003cname\u003e=\u003cvalue\u003e), with no change on the VM, and it stays when the platform describes the target again.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "[Monitoring] Targets"
+                ],
+                "summary": "Set a target's labels",
+                "operationId": "PatchTargetLabels",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Target id (CB-Tumblebug node Uid)",
+                        "name": "targetId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Labels to set and remove",
+                        "name": "labels",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/model.LabelsReq"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/model.TargetInfo"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/model.SimpleMsg"
                         }
                     },
                     "401": {
@@ -798,6 +1258,17 @@
         }
     },
     "definitions": {
+        "model.AgentSecretsResp": {
+            "type": "object",
+            "properties": {
+                "writePassword": {
+                    "type": "string"
+                },
+                "writeToken": {
+                    "type": "string"
+                }
+            }
+        },
         "model.ComponentStatus": {
             "type": "object",
             "properties": {
@@ -928,6 +1399,88 @@
                         "unknown"
                     ],
                     "example": "up"
+                }
+            }
+        },
+        "model.JobInfo": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "description": "Action is install, config (fetch the configuration again and reload)\nor uninstall.",
+                    "type": "string",
+                    "enum": [
+                        "install",
+                        "config",
+                        "uninstall"
+                    ],
+                    "example": "install"
+                },
+                "error": {
+                    "description": "Error says why a failed job failed.",
+                    "type": "string"
+                },
+                "finishedAt": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string",
+                    "example": "5f0c2a1e-8b9d-4c3e-9f1a-2b3c4d5e6f70"
+                },
+                "output": {
+                    "description": "Output is the end of the playbook's log.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "startedAt": {
+                    "type": "string"
+                },
+                "status": {
+                    "type": "string",
+                    "enum": [
+                        "running",
+                        "success",
+                        "failed"
+                    ],
+                    "example": "running"
+                },
+                "targetId": {
+                    "type": "string",
+                    "example": "d44ikdomt0tac4ejrmmg"
+                },
+                "taskId": {
+                    "description": "TaskID is the Semaphore task, 0 when none started.",
+                    "type": "integer",
+                    "example": 12
+                }
+            }
+        },
+        "model.JobListResp": {
+            "type": "object",
+            "properties": {
+                "jobs": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/model.JobInfo"
+                    }
+                }
+            }
+        },
+        "model.LabelsReq": {
+            "type": "object",
+            "properties": {
+                "remove": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "set": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
                 }
             }
         },

@@ -16,8 +16,11 @@ import (
 	"time"
 
 	"github.com/rs/zerolog/log"
+	"gorm.io/gorm"
 
 	"github.com/cloud-barista/ai-o11y/internal/config"
+	"github.com/cloud-barista/ai-o11y/internal/deploy"
+	"github.com/cloud-barista/ai-o11y/internal/deploy/semaphore"
 	"github.com/cloud-barista/ai-o11y/internal/monitoring"
 	"github.com/cloud-barista/ai-o11y/internal/monitoring/backend/node"
 	"github.com/cloud-barista/ai-o11y/internal/monitoring/backend/promapi"
@@ -65,6 +68,14 @@ func main() {
 	if err != nil {
 		log.Error().Err(err).Msg("Failed to set up monitoring")
 		os.Exit(1)
+	}
+
+	// Deploy jobs outlive their requests and end with the server: a stopped
+	// run stops its Semaphore task and deletes the key registered for it.
+	runCtx, stopRuns := context.WithCancel(context.Background())
+	defer stopRuns()
+	if deps.Deploy != nil {
+		deps.Deploy.Ctx = runCtx
 	}
 
 	server := rest.NewServer(cfg, deps)
@@ -165,10 +176,12 @@ func newDeps(cfg *config.Config, sources *monitoring.Registry[monitoring.TargetS
 		deps.Source = src
 	}
 
+	var db *gorm.DB
 	if cfg.DB.Host == "" {
 		log.Warn().Msg("AIO11Y_DB_HOST is not set: target routes and queries are unavailable")
 	} else {
-		db, err := mapping.OpenDB(mapping.DBConfig{
+		var err error
+		db, err = mapping.OpenDB(mapping.DBConfig{
 			Host: cfg.DB.Host, Port: cfg.DB.Port, Name: cfg.DB.Name, User: cfg.DB.User, Password: cfg.DB.Password,
 			ConnectTimeout: cfg.DB.ConnectTimeout, ReadTimeout: cfg.DB.ReadTimeout, WriteTimeout: cfg.DB.WriteTimeout,
 		})
@@ -193,6 +206,11 @@ func newDeps(cfg *config.Config, sources *monitoring.Registry[monitoring.TargetS
 	}
 	if b != nil {
 		deps.Backend = b
+	}
+	deps.AgentSecrets = rest.AgentSecrets{WritePassword: cfg.Deploy.WritePassword, WriteToken: cfg.Deploy.WriteToken}
+	deps.CollectorBinaryDir = cfg.Deploy.BinaryDir
+	if err := newDeploy(cfg, &deps, db); err != nil {
+		return rest.Deps{}, err
 	}
 	if deps.Health != nil && deps.Backend != nil && deps.Targets != nil {
 		h := cfg.Health
@@ -245,6 +263,35 @@ func newBackend(cfg *config.Config, cat monitoring.FieldCatalog, access monitori
 	default:
 		return nil, fmt.Errorf("unknown metrics backend %q", bc.Provider)
 	}
+}
+
+// newDeploy turns deployment on when Semaphore is configured: it needs the
+// target store (jobs are kept with it) and CB-Tumblebug, which holds the VMs'
+// keys.
+func newDeploy(cfg *config.Config, deps *rest.Deps, db *gorm.DB) error {
+	d := cfg.Deploy
+	if d.SemaphoreURL == "" {
+		return nil
+	}
+	access, ok := deps.Source.(deploy.AccessSource)
+	if db == nil || deps.Targets == nil || !ok {
+		log.Warn().Msg("Deployment is off: AIO11Y_DEPLOY_SEMAPHORE_URL is set but it needs the database and CB-Tumblebug")
+		return nil
+	}
+	jobs, err := deploy.NewDBStore(db)
+	if err != nil {
+		return err
+	}
+	deps.RunTokens = &deploy.Tokens{}
+	deps.Deploy = &deploy.Service{
+		Targets: deps.Targets, Access: access, Jobs: jobs, Tokens: deps.RunTokens, ServerURL: d.PublicURL,
+		Runner: semaphore.NewClient(semaphore.Config{
+			URL: d.SemaphoreURL, Token: d.SemaphoreToken, Username: d.SemaphoreUsername, Password: d.SemaphorePassword,
+			Project: d.SemaphoreProject, PlaybookDir: d.PlaybookDir, Timeout: d.Timeout,
+		}),
+	}
+	log.Info().Str("semaphore", d.SemaphoreURL).Str("publicURL", d.PublicURL).Msg("Deployment through Semaphore is on")
+	return nil
 }
 
 // gateways are the configured gateway files as the backends take them.

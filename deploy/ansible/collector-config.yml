@@ -1,0 +1,46 @@
+# Has the installed collector fetch its configuration again and reload it in
+# place (install.sh --config-only: validated first, then SIGHUP through
+# systemctl reload; no restart). The ai-o11y address is the one saved at
+# install.
+#
+# Extra vars: aio11y_token (a token for this run only, see
+# collector-install.yml); the others ai-o11y passes are shown with the task
+# and not used.
+- name: Apply the collector configuration
+  hosts: all
+  become: true
+  gather_facts: false
+  vars:
+    install_dir: /opt/aio11y-install
+  tasks:
+    - name: Check the required variables
+      ansible.builtin.assert:
+        that: aio11y_token is defined and aio11y_token | length > 0
+        fail_msg: aio11y_token is required
+        quiet: true
+
+    - name: Check that the collector is installed
+      ansible.builtin.stat:
+        path: /etc/aio11y-otelcol/target-id
+      register: installed
+
+    - name: Stop when it is not
+      ansible.builtin.fail:
+        msg: the collector is not installed on this VM; install it first
+      when: not installed.stat.exists
+
+    - name: Place the install scripts
+      ansible.builtin.include_tasks: tasks/place-scripts.yml
+
+    - name: Run install.sh --config-only
+      ansible.builtin.command:
+        argv: ["{{ install_dir }}/install.sh", --config-only]
+        chdir: "{{ install_dir }}"
+      environment:
+        AIO11Y_AUTH_TOKEN: "{{ aio11y_token }}"
+      register: config
+      changed_when: true
+
+    - name: Show the output
+      ansible.builtin.debug:
+        var: config.stdout_lines

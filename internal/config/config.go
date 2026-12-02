@@ -21,6 +21,32 @@ type Config struct {
 	Backend   BackendConfig
 	Collector CollectorConfig
 	Health    HealthConfig
+	Deploy    DeployConfig
+}
+
+// DeployConfig is how ai-o11y installs collectors on VMs through Semaphore.
+// An empty SemaphoreURL leaves deployment off.
+type DeployConfig struct {
+	SemaphoreURL      string
+	SemaphoreToken    string
+	SemaphoreUsername string
+	SemaphorePassword string
+	SemaphoreProject  string
+	// PlaybookDir is where the playbooks are inside the Semaphore container.
+	PlaybookDir string
+	// Timeout bounds one run.
+	Timeout time.Duration
+	// PublicURL is how a VM reaches ai-o11y, such as
+	// "http://192.0.2.10:8094": where install.sh registers, fetches its
+	// configuration and downloads the collector.
+	PublicURL string
+	// BinaryDir holds the collector binaries ai-o11y serves,
+	// <platform>/aio11y-otelcol.
+	BinaryDir string
+	// WritePassword and WriteToken are what collectors write to the backend
+	// with, handed to install runs; empty when the backend takes neither.
+	WritePassword string
+	WriteToken    string
 }
 
 // HealthConfig is the health check of the collectors and the metrics backend.
@@ -230,6 +256,11 @@ func Load() (*Config, error) {
 	v.SetDefault("health.drop_ratio", 0.2)
 	v.SetDefault("health.forget_after", 24*time.Hour)
 	v.SetDefault("health.recovery_window", 30*time.Second)
+	v.SetDefault("deploy.semaphore_username", "admin")
+	v.SetDefault("deploy.semaphore_project", "aio11y")
+	v.SetDefault("deploy.playbook_dir", "/ansible")
+	v.SetDefault("deploy.timeout", 30*time.Minute)
+	v.SetDefault("deploy.binary_dir", "/usr/share/aio11y/otelcol")
 
 	// Every key is bound on its own rather than through AutomaticEnv: with it,
 	// an AIO11Y_BACKEND left set would shadow every backend.* key as their
@@ -281,6 +312,17 @@ func Load() (*Config, error) {
 		"health.recovery_window",
 		"backend.gateway_config",
 		"backend.extra_component_url",
+		"deploy.semaphore_url",
+		"deploy.semaphore_token",
+		"deploy.semaphore_username",
+		"deploy.semaphore_password",
+		"deploy.semaphore_project",
+		"deploy.playbook_dir",
+		"deploy.timeout",
+		"deploy.public_url",
+		"deploy.binary_dir",
+		"deploy.write_password",
+		"deploy.write_token",
 		"collector.telemetry_port",
 		"collector.storage_dir",
 	} {
@@ -332,6 +374,19 @@ func Load() (*Config, error) {
 			SelfReportPort: v.GetInt("collector.self_report_port"),
 			StorageDir:     v.GetString("collector.storage_dir"),
 		},
+		Deploy: DeployConfig{
+			SemaphoreURL:      strings.TrimRight(strings.TrimSpace(v.GetString("deploy.semaphore_url")), "/"),
+			SemaphoreToken:    v.GetString("deploy.semaphore_token"),
+			SemaphoreUsername: v.GetString("deploy.semaphore_username"),
+			SemaphorePassword: v.GetString("deploy.semaphore_password"),
+			SemaphoreProject:  v.GetString("deploy.semaphore_project"),
+			PlaybookDir:       v.GetString("deploy.playbook_dir"),
+			Timeout:           v.GetDuration("deploy.timeout"),
+			PublicURL:         strings.TrimRight(strings.TrimSpace(v.GetString("deploy.public_url")), "/"),
+			BinaryDir:         v.GetString("deploy.binary_dir"),
+			WritePassword:     v.GetString("deploy.write_password"),
+			WriteToken:        v.GetString("deploy.write_token"),
+		},
 		Health: HealthConfig{
 			Interval:       v.GetDuration("health.interval"),
 			NodeInterval:   v.GetDuration("health.node_interval"),
@@ -378,6 +433,17 @@ func Load() (*Config, error) {
 	}
 	if h.DropRatio <= 0 || h.DropRatio >= 1 {
 		return nil, fmt.Errorf("%s_HEALTH_DROP_RATIO must be between 0 and 1, got %v", envPrefix, h.DropRatio)
+	}
+	if d := cfg.Deploy; d.SemaphoreURL != "" {
+		if d.PublicURL == "" {
+			return nil, fmt.Errorf("%s_DEPLOY_PUBLIC_URL is required with _DEPLOY_SEMAPHORE_URL: VMs reach ai-o11y there", envPrefix)
+		}
+		if d.SemaphoreToken == "" && d.SemaphorePassword == "" {
+			return nil, fmt.Errorf("%s_DEPLOY_SEMAPHORE_TOKEN or _DEPLOY_SEMAPHORE_PASSWORD is required with _DEPLOY_SEMAPHORE_URL", envPrefix)
+		}
+		if d.Timeout <= 0 {
+			return nil, fmt.Errorf("%s_DEPLOY_TIMEOUT must be positive", envPrefix)
+		}
 	}
 	if cfg.Backend.Gateways, err = gatewayFiles(v.GetString("backend.gateway_config")); err != nil {
 		return nil, fmt.Errorf("%s_BACKEND_GATEWAY_CONFIG: %w", envPrefix, err)

@@ -103,10 +103,11 @@ services:
       - query
       - --grpc-address=${SELF_ADDR}:10903
       - --http-address=${SELF_ADDR}:10904
-      - --endpoint=${VM1_ADDR}:10901
-      - --endpoint=${VM2_ADDR}:10901
-      - --endpoint=${VM1_ADDR}:10905
-      - --endpoint=${VM2_ADDR}:10905
+      # THANOS_ENDPOINT_STRICT=true keeps each store in use and listed while it is
+      # down, rather than dropped after --store.unhealthy-timeout: a Querier cut
+      # off from its stores then fails a query instead of answering empty, and
+      # ai-o11y moves to the next query address. See README (Known limits).
+      - '--endpoint.sd-config=endpoints: [{address: ${VM1_ADDR}:10901, strict: ${THANOS_ENDPOINT_STRICT:-false}}, {address: ${VM2_ADDR}:10901, strict: ${THANOS_ENDPOINT_STRICT:-false}}, {address: ${VM1_ADDR}:10905, strict: ${THANOS_ENDPOINT_STRICT:-false}}, {address: ${VM2_ADDR}:10905, strict: ${THANOS_ENDPOINT_STRICT:-false}}]'
       - --query.replica-label=replica
       # Every replica gets the same samples (AIO11Y_BACKEND_WRITE_MODE=all), so
       # the copies are merged one to one. The default "penalty" merging, made

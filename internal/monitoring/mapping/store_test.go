@@ -2,6 +2,7 @@ package mapping
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
@@ -119,6 +120,42 @@ func TestStoreSaveReplaces(t *testing.T) {
 	}
 	if !row.RegisteredAt.Equal(first) || !row.UpdatedAt.Equal(first.Add(time.Hour)) {
 		t.Fatalf("registered %v updated %v, want %v and %v", row.RegisteredAt, row.UpdatedAt, first, first.Add(time.Hour))
+	}
+}
+
+// TestStoreLabels: labels set by users are selectable at once and survive a
+// save of the platform's description, as a sync or a reinstall makes.
+func TestStoreLabels(t *testing.T) {
+	s := testStore(t)
+	ctx := context.Background()
+	if err := s.SetLabels(ctx, "k1", map[string]string{"team": "a", "tier": "web"}, nil); err != nil {
+		t.Fatalf("SetLabels: %v", err)
+	}
+	if got, _ := s.Select(ctx, monitoring.Selector{"label.team": "a"}); keys(got) != "k1" {
+		t.Fatalf("select by label = %s", keys(got))
+	}
+	k1 := fleet()[1]
+	k1.Extra = map[string]string{"namespace": "team-c", LabelPrefix + "tier": "db"}
+	if err := s.Save(ctx, k1); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	got, _ := s.Lookup(ctx, "k1")
+	want := map[string]string{"namespace": "team-c", "label.team": "a", "label.tier": "db"}
+	if !reflect.DeepEqual(got.Extra, want) {
+		t.Fatalf("after a save: %v, want %v", got.Extra, want)
+	}
+	if err := s.SetLabels(ctx, "k1", map[string]string{"team": "b"}, []string{"tier"}); err != nil {
+		t.Fatalf("SetLabels: %v", err)
+	}
+	got, _ = s.Lookup(ctx, "k1")
+	if got.Extra["label.team"] != "b" || got.Extra["label.tier"] != "" {
+		t.Fatalf("after changing labels: %v", got.Extra)
+	}
+	if err := s.SetLabels(ctx, "nope", map[string]string{"team": "a"}, nil); !errors.Is(err, monitoring.ErrTargetNotFound) {
+		t.Errorf("unknown target = %v", err)
+	}
+	if err := s.SetLabels(ctx, "k1", map[string]string{"team": ""}, nil); !errors.Is(err, ErrInvalidTarget) {
+		t.Errorf("empty value = %v", err)
 	}
 }
 

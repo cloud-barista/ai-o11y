@@ -60,7 +60,6 @@ services:
       - -storageNode=${VM1_ADDR}:8401,${VM2_ADDR}:8401,${VM3_ADDR}:8401
       - -replicationFactor=${VM_REPLICATION_FACTOR}
       - -dedup.minScrapeInterval=${VM_DEDUP_INTERVAL}
-      - -search.denyPartialResponse
 
   # The entry point of collectors and ai-o11y (./vmauth.yml).
   vmauth:
