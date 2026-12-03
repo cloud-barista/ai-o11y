@@ -177,6 +177,13 @@ receivers:
                 endpoint: 127.0.0.1:4317
             http:
                 endpoint: 127.0.0.1:4318
+    self_telemetry:
+        collection_interval: 30s
+        endpoint: http://127.0.0.1:18890/metrics
+        metrics:
+            - otelcol_exporter_sent_metric_points
+            - otelcol_exporter_send_failed_metric_points
+            - otelcol_exporter_queue_size
 service:
     extensions:
         - basicauth/0
@@ -219,6 +226,7 @@ service:
                 - batch
             receivers:
                 - host_metrics
+                - self_telemetry
         metrics/0:
             exporters:
                 - otlp_http/0
@@ -250,4 +258,10 @@ service:
                 - failover/traces
     telemetry:
         metrics:
-            level: none
+            level: basic
+            readers:
+                - pull:
+                    exporter:
+                        prometheus:
+                            host: 127.0.0.1
+                            port: 18890

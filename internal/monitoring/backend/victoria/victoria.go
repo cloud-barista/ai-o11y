@@ -4,15 +4,14 @@
 package victoria
 
 import (
-	"context"
 	"errors"
+	"net/url"
 	"time"
 
-	"github.com/rs/zerolog/log"
-
 	"github.com/cloud-barista/ai-o11y/internal/monitoring"
+	"github.com/cloud-barista/ai-o11y/internal/monitoring/backend/node"
 	"github.com/cloud-barista/ai-o11y/internal/monitoring/backend/promapi"
-	"github.com/cloud-barista/ai-o11y/internal/monitoring/query"
+	"github.com/cloud-barista/ai-o11y/internal/monitoring/backend/promql"
 )
 
 // Defaults for the settings left zero.
@@ -47,37 +46,53 @@ type Config struct {
 	// ConnectTimeout bounds connecting to one query address; zero takes
 	// promapi.DefaultConnectTimeout.
 	ConnectTimeout time.Duration
-	// PartialResponse is not sent. Single-node VictoriaMetrics answers from
-	// its one store; a cluster's vmselect answers partially by default unless
-	// started with -search.denyPartialResponse, and that flag decides. It is
-	// accepted and ignored.
+	// PartialResponse lets a cluster's vmselect answer with the storage nodes
+	// that respond. Off (the default), every query is sent with
+	// deny_partial_response=1, so a missing storage node fails the query
+	// instead of answering short; the server flag -search.denyPartialResponse
+	// is then not needed. Single-node VictoriaMetrics has one store and is
+	// never partial; the parameter changes nothing there.
 	PartialResponse bool
-	Limits          query.ChunkLimits
+	Limits          promql.ChunkLimits
 	// Headers are set on every query request.
 	Headers map[string]string
 	// TLS is how https query addresses are verified.
 	TLS promapi.TLS
+	// InsertMetricsURLs are the /metrics addresses of a cluster's vminserts,
+	// such as "http://vminsert-1:8480/metrics", read by the health check for
+	// which vmstorage nodes each vminsert reaches. The query addresses
+	// cannot tell: a vmauth in front passes only the query paths. Empty
+	// leaves the storage nodes out of the health check.
+	InsertMetricsURLs []string
+	// Gateways are the vmauth configuration files of the gateways in front of
+	// the storage, each with the write and query addresses it is reached at.
+	// The health check reads them for the components behind each gateway.
+	Gateways []node.GatewayFile
+	// Extras are components the health check cannot find on its own, by
+	// their HTTP address; each is checked and shown.
+	Extras []string
 }
 
 // Backend implements monitoring.Backend over the VictoriaMetrics query API.
 // Deduplication of replicated samples is a server setting
 // (-dedup.minScrapeInterval), so no query parameter asks for it.
 type Backend struct {
-	write   []monitoring.Endpoint
-	client  *promapi.Client
-	planner query.Planner
+	*promql.Engine
+	write    []monitoring.Endpoint
+	client   *promapi.Client
+	inserts  []string
+	gateways []node.GatewayFile
+	extras   []string
+	prober   *node.Prober
 }
 
 var _ monitoring.Backend = (*Backend)(nil)
 
-// New builds the backend; renderer turns a QuerySpec into PromQL, which
+// New builds the backend; cat is the metric catalog the storage bindings fill, which
 // MetricsQL accepts.
-func New(cfg Config, renderer query.PromQL) (*Backend, error) {
+func New(cfg Config, cat monitoring.FieldCatalog) (*Backend, error) {
 	if len(cfg.QueryURLs) == 0 {
 		return nil, errors.New("victoria query URL is empty")
-	}
-	if cfg.PartialResponse {
-		log.Warn().Msg("Partial responses are not sent to VictoriaMetrics: a single node has one store and a cluster's vmselect follows its -search.denyPartialResponse flag; the setting is ignored")
 	}
 	if cfg.Timeout == 0 {
 		cfg.Timeout = DefaultTimeout
@@ -95,36 +110,34 @@ func New(cfg Config, renderer query.PromQL) (*Backend, error) {
 		}
 		write[i] = e
 	}
+	var params url.Values
+	if !cfg.PartialResponse {
+		params = url.Values{"deny_partial_response": {"1"}}
+	}
 	client, err := promapi.NewClient(promapi.Config{
 		ConnectTimeout: cfg.ConnectTimeout,
 		BaseURLs:       cfg.QueryURLs,
 		Timeout:        cfg.Timeout,
 		Headers:        cfg.Headers,
 		TLS:            cfg.TLS,
+		Params:         params,
 	})
 	if err != nil {
 		return nil, err
 	}
+	engine, err := promql.NewEngine(cat, client, client, cfg.Limits)
+	if err != nil {
+		return nil, err
+	}
 	return &Backend{
-		write:   write,
-		client:  client,
-		planner: query.Planner{Renderer: renderer, Limits: cfg.Limits, Runner: client},
+		Engine: engine, write: write, client: client,
+		inserts: cfg.InsertMetricsURLs, gateways: cfg.Gateways, extras: cfg.Extras, prober: node.NewProber(),
 	}, nil
 }
 
 // WriteEndpoints implements monitoring.Backend.
 func (b *Backend) WriteEndpoints() []monitoring.Endpoint {
 	return append([]monitoring.Endpoint(nil), b.write...)
-}
-
-// Query implements monitoring.Backend.
-func (b *Backend) Query(ctx context.Context, q monitoring.QuerySpec) ([]monitoring.Series, error) {
-	return b.planner.Query(ctx, q)
-}
-
-// Series implements monitoring.Backend.
-func (b *Backend) Series(ctx context.Context, match string) ([]map[string]string, error) {
-	return b.client.Series(ctx, match)
 }
 
 // Capabilities implements monitoring.Backend.

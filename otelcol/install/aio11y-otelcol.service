@@ -13,6 +13,10 @@ User=root
 # AIO11Y_WRITE_TOKEN. Optional: a backend that takes neither needs none.
 EnvironmentFile=-/etc/aio11y-otelcol/env
 ExecStart=/usr/local/bin/aio11y-otelcol --config /etc/aio11y-otelcol/config.yaml
+# The collector reloads its configuration in place on SIGHUP. install.sh
+# validates a new configuration before it reloads: one that fails to load
+# makes the collector exit.
+ExecReload=/bin/kill -HUP $MAINPID
 Restart=on-failure
 RestartSec=5s
 # /var/lib/aio11y-otelcol, where the exporters keep their disk queue.

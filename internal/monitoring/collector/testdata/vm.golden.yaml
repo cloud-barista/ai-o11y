@@ -66,6 +66,13 @@ receivers:
                 mute_process_user_error: true
             processes: {}
             system: {}
+    self_telemetry:
+        collection_interval: 30s
+        endpoint: http://127.0.0.1:18890/metrics
+        metrics:
+            - otelcol_exporter_sent_metric_points
+            - otelcol_exporter_send_failed_metric_points
+            - otelcol_exporter_queue_size
 service:
     extensions:
         - file_storage/queue
@@ -80,6 +87,13 @@ service:
                 - batch
             receivers:
                 - host_metrics
+                - self_telemetry
     telemetry:
         metrics:
-            level: none
+            level: basic
+            readers:
+                - pull:
+                    exporter:
+                        prometheus:
+                            host: 127.0.0.1
+                            port: 18890

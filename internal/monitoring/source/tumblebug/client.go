@@ -169,7 +169,13 @@ type node struct {
 	} `json:"region"`
 	SpecID string      `json:"specId"`
 	Spec   accelerator `json:"spec"`
-	Image  struct {
+	// How to reach the node over SSH (model.NodeInfo).
+	PublicIP     string `json:"publicIP"`
+	PrivateIP    string `json:"privateIP"`
+	SSHPort      int    `json:"sshPort"`
+	NodeUserName string `json:"nodeUserName"`
+	SSHKeyID     string `json:"sshKeyId"`
+	Image        struct {
 		OSType         string `json:"osType"`
 		OSDistribution string `json:"osDistribution"`
 	} `json:"image"`
@@ -220,6 +226,29 @@ func (c *Client) getNode(ctx context.Context, nsID, infraID, nodeID string) (nod
 	var out node
 	path := fmt.Sprintf("/ns/%s/infra/%s/node/%s",
 		url.PathEscape(nsID), url.PathEscape(infraID), url.PathEscape(nodeID))
+	err := c.get(ctx, path, nil, &out)
+	return out, err
+}
+
+// sshKey is the part of an SSH key resource (model.SshKeyInfo) a deployment
+// logs in with. PrivateKey is never printed by the fmt verbs.
+type sshKey struct {
+	ID               string `json:"id"`
+	Username         string `json:"username"`
+	VerifiedUsername string `json:"verifiedUsername"`
+	PrivateKey       string `json:"privateKey"`
+}
+
+func (k sshKey) String() string { return "sshKey{ID:" + k.ID + " PrivateKey:<redacted>}" }
+
+// GoString keeps the private key out of %#v.
+func (k sshKey) GoString() string { return k.String() }
+
+// getSSHKey returns an SSH key resource, private key included
+// (GET /ns/{nsId}/resources/sshKey/{sshKeyId}).
+func (c *Client) getSSHKey(ctx context.Context, nsID, keyID string) (sshKey, error) {
+	var out sshKey
+	path := fmt.Sprintf("/ns/%s/resources/sshKey/%s", url.PathEscape(nsID), url.PathEscape(keyID))
 	err := c.get(ctx, path, nil, &out)
 	return out, err
 }

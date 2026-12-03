@@ -28,7 +28,12 @@ services:
       MARIADB_DATABASE: ${DB_NAME:-aio11y}
       MARIADB_USER: ${DB_USER:-aio11y}
       MARIADB_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env}
-    volumes: [mariadb:/var/lib/mysql]
+      # Semaphore's database and account, created on the first start
+      # (deploy/mariadb/10-semaphore.sh).
+      SEMAPHORE_DB_PASSWORD: ${SEMAPHORE_DB_PASSWORD:?set SEMAPHORE_DB_PASSWORD in .env}
+    volumes:
+      - mariadb:/var/lib/mysql
+      - ./deploy/mariadb/10-semaphore.sh:/docker-entrypoint-initdb.d/10-semaphore.sh:ro
     healthcheck:
       test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
       interval: 10s
@@ -68,6 +73,22 @@ services:
       # would take everything twice, once through each gateway: samples are
       # merged as duplicates, log lines and spans would be kept twice.
       AIO11Y_BACKEND_WRITE_MODE: ${AIO11Y_BACKEND_WRITE_MODE:-failover}
+      # The health check reads each gateway's configuration for what is behind
+      # it (vmagents and vmselects, or relays and Queriers), and from there
+      # finds the rest (vminserts, vmstorages; the Thanos stores). Each file
+      # is paired with the addresses the gateway is reached at: the write
+      # address collectors use and the query address ai-o11y uses.
+      AIO11Y_BACKEND_GATEWAY_CONFIG: http://${AIO11Y_PUBLIC_HOST}:${GATEWAY_A_PORT:-14318}|http://gateway-a:8427=/etc/aio11y/gateway-a.yml,http://${AIO11Y_PUBLIC_HOST}:${GATEWAY_B_PORT:-14319}|http://gateway-b:8427=/etc/aio11y/gateway-b.yml
+      # Collector install, configuration and removal through Semaphore. VMs
+      # reach ai-o11y at the public address to register, fetch their
+      # configuration and download the collector built into this image.
+      AIO11Y_DEPLOY_SEMAPHORE_URL: http://semaphore:3000
+      AIO11Y_DEPLOY_SEMAPHORE_USERNAME: admin
+      AIO11Y_DEPLOY_SEMAPHORE_PASSWORD: ${SEMAPHORE_ADMIN_PASSWORD:?set SEMAPHORE_ADMIN_PASSWORD in .env}
+      AIO11Y_DEPLOY_PUBLIC_URL: http://${AIO11Y_PUBLIC_HOST}:${AIO11Y_PORT:-8094}
+    volumes:
+      - ./deploy/${COMPOSE_PROFILES}/gateway-a.yml:/etc/aio11y/gateway-a.yml:ro
+      - ./deploy/${COMPOSE_PROFILES}/gateway-b.yml:/etc/aio11y/gateway-b.yml:ro
     ports: ["${AIO11Y_PORT:-8094}:8094"]
     depends_on:
       mariadb: {condition: service_healthy}
@@ -76,6 +97,33 @@ services:
       interval: 10s
       timeout: 3s
       retries: 6
+
+  # Runs the collector playbooks (deploy/ansible) on VMs over SSH for
+  # ai-o11y, which registers a key and an inventory for each run and deletes
+  # them after. Its tables are in the same MariaDB, in a database of their
+  # own. The UI is published on the loopback address only.
+  semaphore:
+    image: semaphoreui/semaphore:${SEMAPHORE_VERSION:-v2.20.23}
+    restart: unless-stopped
+    depends_on:
+      mariadb: {condition: service_healthy}
+    environment:
+      SEMAPHORE_DB_DIALECT: mysql
+      SEMAPHORE_DB_HOST: mariadb
+      SEMAPHORE_DB_PORT: "3306"
+      SEMAPHORE_DB: semaphore
+      SEMAPHORE_DB_USER: semaphore
+      SEMAPHORE_DB_PASS: ${SEMAPHORE_DB_PASSWORD}
+      SEMAPHORE_ADMIN: admin
+      SEMAPHORE_ADMIN_PASSWORD: ${SEMAPHORE_ADMIN_PASSWORD}
+      SEMAPHORE_ADMIN_NAME: ai-o11y
+      SEMAPHORE_ADMIN_EMAIL: admin@localhost
+    volumes:
+      - ./deploy/ansible:/ansible:ro
+      - ./otelcol/install:/ansible/collector:ro
+      # The generated config.json holds the key that encrypts stored keys.
+      - semaphore-config:/etc/semaphore
+    ports: ["127.0.0.1:${SEMAPHORE_PORT:-3000}:3000"]
 
   # Entry points. Collectors write with no token; queries carry
   # "Authorization: Bearer ${QUERY_TOKEN}". The routes differ by metrics store,
@@ -225,6 +273,10 @@ services:
       - -remoteWrite.maxDiskUsagePerURL=${QUEUE_MAX:-1GB}
       - -opentelemetry.usePrometheusNaming
       - -opentelemetry.promoteScopeMetadata=false
+      # Names the remote write URLs in vmagent's metrics, which ai-o11y's
+      # health check reads to tell which vminsert each vmagent writes to
+      # (hidden by default). The URLs carry no credentials.
+      - -remoteWrite.showURL
     volumes: [vmagent-a:/queue]
     healthcheck:
       <<: *vm-health
@@ -296,8 +348,11 @@ services:
       - query
       - --http-address=0.0.0.0:10902
       - --grpc-address=0.0.0.0:10901
-      - --endpoint=thanos-sidecar-a:10901
-      - --endpoint=thanos-sidecar-b:10901
+      # THANOS_ENDPOINT_STRICT=true keeps each store in use and listed while it is
+      # down, rather than dropped after --store.unhealthy-timeout: a Querier cut
+      # off from its stores then fails a query instead of answering empty, and
+      # ai-o11y moves to the next query address. See README (Known limits).
+      - '--endpoint.sd-config=endpoints: [{address: thanos-sidecar-a:10901, strict: ${THANOS_ENDPOINT_STRICT:-false}}, {address: thanos-sidecar-b:10901, strict: ${THANOS_ENDPOINT_STRICT:-false}}]'
       - --query.replica-label=replica
     healthcheck: *thanos-health
   thanos-query-b:
@@ -321,6 +376,7 @@ services:
 
 volumes:
   mariadb:
+  semaphore-config:
   victoria-logs-a:
   victoria-logs-b:
   vlagent-a:

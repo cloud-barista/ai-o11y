@@ -17,10 +17,12 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/prometheus/prometheus/util/annotations"
 	"github.com/rs/zerolog/log"
 
 	"github.com/cloud-barista/ai-o11y/internal/monitoring"
@@ -142,8 +144,16 @@ func NewClient(cfg Config) (*Client, error) {
 	}, nil
 }
 
+// Answer is the result of one query: the series, and whether the storage
+// answered with only some of its stores (Thanos warnings, VictoriaMetrics
+// isPartial).
+type Answer struct {
+	Series  []monitoring.Series
+	Partial bool
+}
+
 // Instant evaluates expr at at; a zero at means now.
-func (c *Client) Instant(ctx context.Context, expr string, at time.Time) ([]monitoring.Series, error) {
+func (c *Client) Instant(ctx context.Context, expr string, at time.Time) (Answer, error) {
 	form := url.Values{"query": {expr}}
 	if !at.IsZero() {
 		form.Set("time", formatTime(at))
@@ -152,9 +162,9 @@ func (c *Client) Instant(ctx context.Context, expr string, at time.Time) ([]moni
 }
 
 // Range evaluates expr from start to end every step.
-func (c *Client) Range(ctx context.Context, expr string, start, end time.Time, step time.Duration) ([]monitoring.Series, error) {
+func (c *Client) Range(ctx context.Context, expr string, start, end time.Time, step time.Duration) (Answer, error) {
 	if step <= 0 {
-		return nil, errors.New("range query needs a positive step")
+		return Answer{}, errors.New("range query needs a positive step")
 	}
 	form := url.Values{
 		"query": {expr},
@@ -168,35 +178,39 @@ func (c *Client) Range(ctx context.Context, expr string, start, end time.Time, s
 // Series returns the label sets of the series match selects.
 func (c *Client) Series(ctx context.Context, match string) ([]map[string]string, error) {
 	var out []map[string]string
-	if err := c.post(ctx, "/api/v1/series", url.Values{"match[]": {match}}, &out); err != nil {
+	if _, err := c.post(ctx, "/api/v1/series", url.Values{"match[]": {match}}, &out); err != nil {
 		return nil, err
 	}
 	return out, nil
 }
 
-func (c *Client) query(ctx context.Context, path string, form url.Values) ([]monitoring.Series, error) {
+func (c *Client) query(ctx context.Context, path string, form url.Values) (Answer, error) {
 	// Seconds: Prometheus does not read Go's "1.5s" or "2m0s" forms.
 	form.Set("timeout", strconv.FormatFloat(c.cfg.Timeout.Seconds(), 'f', -1, 64))
 	var data queryData
-	if err := c.post(ctx, path, form, &data); err != nil {
-		return nil, err
+	partial, err := c.post(ctx, path, form, &data)
+	if err != nil {
+		return Answer{}, err
 	}
-	return data.series()
+	series, err := data.series()
+	return Answer{Series: series, Partial: partial}, err
 }
 
 // post sends form to path with the configured parameters and decodes the data
 // of a successful answer into out. A 429 is retried with backoff
 // (internal/retry); queries are reads, so sending one again is safe. The
 // timeout bounds the whole request: retries and every address included.
-func (c *Client) post(ctx context.Context, path string, form url.Values, out any) error {
+func (c *Client) post(ctx context.Context, path string, form url.Values, out any) (bool, error) {
 	for name, values := range c.cfg.Params {
 		form[name] = values
 	}
 	body := form.Encode()
 	ctx, cancel := context.WithTimeout(ctx, c.cfg.Timeout+httpSlack)
 	defer cancel()
-	return c.retry.Do(ctx, func() (bool, time.Duration, error) {
-		after, err := c.postAny(ctx, path, body, out)
+	var partial bool
+	err := c.retry.Do(ctx, func() (bool, time.Duration, error) {
+		p, after, err := c.postAny(ctx, path, body, out)
+		partial = p
 		var apiErr *APIError
 		if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusTooManyRequests {
 			log.Debug().Str("path", path).Msg("Query API rate-limited the request")
@@ -204,27 +218,29 @@ func (c *Client) post(ctx context.Context, path string, form url.Values, out any
 		}
 		return false, 0, err
 	})
+	return partial, err
 }
 
 // postAny sends the request to each address in turn until one answers with
 // something other than a failure to connect or a 5xx. A 4xx is the query's
 // own fault and would be the same at every address, so it is returned at
 // once, as is a 429, which post retries from the first address.
-func (c *Client) postAny(ctx context.Context, path, body string, out any) (time.Duration, error) {
+func (c *Client) postAny(ctx context.Context, path, body string, out any) (bool, time.Duration, error) {
 	var (
-		after time.Duration
-		err   error
+		partial bool
+		after   time.Duration
+		err     error
 	)
 	for i, base := range c.baseURLs {
-		after, err = c.postOnce(ctx, base, path, body, out)
+		partial, after, err = c.postOnce(ctx, base, path, body, out)
 		if !failsOver(err) || ctx.Err() != nil {
-			return after, err
+			return partial, after, err
 		}
 		if i+1 < len(c.baseURLs) {
 			log.Warn().Err(err).Str("path", path).Str("next", redact(c.baseURLs[i+1])).Msg("Query API address failed, trying the next one")
 		}
 	}
-	return after, err
+	return partial, after, err
 }
 
 // redact hides the password of an address with user info, for logs.
@@ -248,10 +264,14 @@ func failsOver(err error) bool {
 	return errors.As(err, &apiErr) && apiErr.StatusCode >= 500
 }
 
-func (c *Client) postOnce(ctx context.Context, base, path, body string, out any) (time.Duration, error) {
+// postOnce sends the request to one address. It reports the answer partial
+// when the storage says it answered with only some of its stores: Thanos with
+// a warning other than a PromQL annotation (when partial responses are
+// allowed), VictoriaMetrics with isPartial.
+func (c *Client) postOnce(ctx context.Context, base, path, body string, out any) (bool, time.Duration, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+path, strings.NewReader(body))
 	if err != nil {
-		return 0, fmt.Errorf("failed to build request: %w", err)
+		return false, 0, fmt.Errorf("failed to build request: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
@@ -261,13 +281,13 @@ func (c *Client) postOnce(ctx context.Context, base, path, body string, out any)
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return 0, fmt.Errorf("%w: %s: %w", ErrUnavailable, path, err)
+		return false, 0, fmt.Errorf("%w: %s: %w", ErrUnavailable, path, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	raw, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return 0, fmt.Errorf("failed to read query API response for %s: %w", path, err)
+		return false, 0, fmt.Errorf("failed to read query API response for %s: %w", path, err)
 	}
 	var env envelope
 	jsonErr := json.Unmarshal(raw, &env)
@@ -276,18 +296,27 @@ func (c *Client) postOnce(ctx context.Context, base, path, body string, out any)
 		if jsonErr != nil || apiErr.Message == "" {
 			apiErr.Message = strings.TrimSpace(string(raw[:min(len(raw), maxErrorBody)]))
 		}
-		return retry.After(resp.Header), apiErr
+		return false, retry.After(resp.Header), apiErr
 	}
 	if jsonErr != nil {
-		return 0, fmt.Errorf("failed to decode query API response for %s: %w", path, jsonErr)
+		return false, 0, fmt.Errorf("failed to decode query API response for %s: %w", path, jsonErr)
 	}
 	for _, w := range env.Warnings {
 		log.Warn().Str("path", path).Str("warning", w).Msg("Query API answered with a warning")
 	}
 	if err := json.Unmarshal(env.Data, out); err != nil {
-		return 0, fmt.Errorf("failed to decode query API data for %s: %w", path, err)
+		return false, 0, fmt.Errorf("failed to decode query API data for %s: %w", path, err)
 	}
-	return 0, nil
+	return env.IsPartial || slices.ContainsFunc(env.Warnings, notPromQL), 0, nil
+}
+
+// notPromQL tells a warning about the stores, such as a store Thanos could
+// not reach, from a PromQL annotation about the query itself ("PromQL info",
+// "PromQL warning"), which does not make an answer partial. Thanos draws the
+// same line (pkg/extannotations.IsPromQLAnnotation).
+func notPromQL(warning string) bool {
+	return !strings.HasPrefix(warning, annotations.PromQLInfo.Error()) &&
+		!strings.HasPrefix(warning, annotations.PromQLWarning.Error())
 }
 
 // ErrUnavailable wraps a failure to reach the query API at all.
@@ -315,6 +344,9 @@ type envelope struct {
 	ErrorType string          `json:"errorType"`
 	Error     string          `json:"error"`
 	Warnings  []string        `json:"warnings"`
+	// IsPartial is VictoriaMetrics' mark of an answer some storage nodes
+	// missed.
+	IsPartial bool `json:"isPartial"`
 }
 
 type queryData struct {
@@ -393,4 +425,56 @@ func (s sample) point() (monitoring.Point, error) {
 
 func formatTime(t time.Time) string {
 	return strconv.FormatFloat(float64(t.UnixMilli())/1e3, 'f', -1, 64)
+}
+
+// BaseURLs are the query addresses, as configured.
+func (c *Client) BaseURLs() []string { return append([]string(nil), c.baseURLs...) }
+
+// maxHealthBody bounds what Get reads of one answer.
+const maxHealthBody = 4 << 20
+
+// Get fetches path from the one address base, with the client's headers and
+// TLS, and returns the body of a 2xx answer. It does not move to another
+// address: a health check asks each address on its own.
+func (c *Client) Get(ctx context.Context, base, path string) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(base, "/")+path, nil)
+	if err != nil {
+		return nil, fmt.Errorf("failed to build request: %w", err)
+	}
+	for name, value := range c.cfg.Headers {
+		req.Header.Set(name, value)
+	}
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %s: %w", ErrUnavailable, path, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxHealthBody))
+	if err != nil {
+		return nil, fmt.Errorf("failed to read %s: %w", path, err)
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, &APIError{StatusCode: resp.StatusCode, Message: strings.TrimSpace(string(raw[:min(len(raw), maxErrorBody)]))}
+	}
+	return raw, nil
+}
+
+// GetData fetches an API path from the one address base and decodes the
+// data of a success answer into out.
+func (c *Client) GetData(ctx context.Context, base, path string, out any) error {
+	raw, err := c.Get(ctx, base, path)
+	if err != nil {
+		return err
+	}
+	var env envelope
+	if err := json.Unmarshal(raw, &env); err != nil {
+		return fmt.Errorf("failed to decode %s: %w", path, err)
+	}
+	if env.Status != "success" {
+		return &APIError{StatusCode: http.StatusOK, Type: env.ErrorType, Message: env.Error}
+	}
+	if err := json.Unmarshal(env.Data, out); err != nil {
+		return fmt.Errorf("failed to decode %s data: %w", path, err)
+	}
+	return nil
 }

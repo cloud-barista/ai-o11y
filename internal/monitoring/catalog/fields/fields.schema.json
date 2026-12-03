@@ -1,0 +1,84 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/cloud-barista/ai-o11y/internal/monitoring/catalog/fields.schema.json",
+  "title": "ai-o11y metric catalog fields",
+  "description": "One file per area; each file is a list of fields the API answers. Names are ai-o11y's own; source says where a value comes from.",
+  "type": "array",
+  "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["name", "area", "unit", "kind", "description", "source"],
+    "properties": {
+      "name": {
+        "type": "string",
+        "description": "Field name: area first, lower case, dots between words, such as memory.used or disk.io.read.",
+        "pattern": "^[a-z][a-z0-9_]*(\\.[a-z0-9_]+)+$"
+      },
+      "area": {
+        "description": "Group for listing; the same as the file name.",
+        "enum": ["cpu", "memory", "paging", "disk", "filesystem", "network", "system", "process", "gpu"]
+      },
+      "unit": {
+        "description": "OpenTelemetry unit notation. Always quote it: {cpu} and 1 are not strings in YAML otherwise.",
+        "type": "string",
+        "oneOf": [
+          {"const": "1", "description": "No unit: a share from 0 to 1"},
+          {"const": "%", "description": "Percent, as a vendor tool reports it"},
+          {"const": "By", "description": "Bytes"},
+          {"const": "By/s", "description": "Bytes per second"},
+          {"const": "MiBy", "description": "Mebibytes, as a vendor tool reports it"},
+          {"const": "s", "description": "Seconds"},
+          {"const": "s/s", "description": "Seconds per second: a busy share"},
+          {"const": "W", "description": "Watts"},
+          {"const": "J", "description": "Joules"},
+          {"const": "Cel", "description": "Degrees Celsius"},
+          {"const": "MHz", "description": "Megahertz"},
+          {"const": "{cpu}", "description": "Number of CPUs"},
+          {"const": "{thread}", "description": "Number of threads (load average)"},
+          {"const": "{process}", "description": "Number of processes"},
+          {"const": "{operation}", "description": "Number of operations"},
+          {"const": "{operation}/s", "description": "Operations per second"},
+          {"const": "{inode}", "description": "Number of inodes"},
+          {"const": "{fault}/s", "description": "Page faults per second"},
+          {"const": "{error}", "description": "Number of errors"},
+          {"const": "{error}/s", "description": "Errors per second"},
+          {"const": "{packet}/s", "description": "Packets per second"},
+          {"const": "{page}", "description": "Number of memory pages"},
+          {"const": "{row}", "description": "Number of memory rows"},
+          {"const": "", "description": "A code or a flag, not a quantity"}
+        ]
+      },
+      "kind": {
+        "description": "How the value relates to time.",
+        "oneOf": [
+          {"const": "gauge", "description": "A value at an instant"},
+          {"const": "rate", "description": "Per second: the storage takes the counter's rate"},
+          {"const": "info", "description": "Carries its value in labels"}
+        ]
+      },
+      "target": {
+        "description": "What one value belongs to. Leave out for one value per VM.",
+        "oneOf": [
+          {"const": "vm", "description": "One value per VM (the default)"},
+          {"const": "disk", "description": "One value per disk of a VM"},
+          {"const": "mount", "description": "One value per mounted file system of a VM"},
+          {"const": "interface", "description": "One value per network interface of a VM"},
+          {"const": "gpu", "description": "One value per GPU of a VM"},
+          {"const": "mig", "description": "One value per MIG instance of a GPU"},
+          {"const": "process", "description": "One value per process name of a VM"}
+        ]
+      },
+      "zero_fill": {
+        "type": "boolean",
+        "description": "The collector leaves the series out when the value is 0, so a query may take a missing value as 0."
+      },
+      "requires": {
+        "type": "array",
+        "description": "What a target needs to have the field.",
+        "items": {"oneOf": [{"const": "os:linux", "description": "Linux only"}]}
+      },
+      "description": {"type": "string", "minLength": 1, "description": "What the value means."},
+      "source": {"type": "string", "minLength": 1, "description": "Which collector metric the value comes from."}
+    }
+  }
+}

@@ -142,8 +142,8 @@ check "config-only succeeds" run env AIO11Y_AUTH_TOKEN=$FAKE_TOKEN "$scripts/ins
 check "does not register" lacks "$FAKE_LOG/server.log" "POST"
 check "GPM helper is still installed" present "$gpm"
 check "fetches the configuration again" cmp -s "$FAKE_CONFIG" "$etc/config.yaml"
-check "only restarts" \
-  diff <(printf '%s\n' 'restart aio11y-otelcol' 'is-active --quiet aio11y-otelcol') "$FAKE_LOG/systemctl.log"
+check "reloads, not restarts" \
+  diff <(printf '%s\n' 'is-active --quiet aio11y-otelcol' 'reload aio11y-otelcol' 'is-active --quiet aio11y-otelcol') "$FAKE_LOG/systemctl.log"
 
 echo "-- config-only with a configuration that does not validate"
 reset_logs
@@ -178,6 +178,7 @@ check "no token: the service is not touched" empty "$FAKE_LOG/systemctl.log"
 check "config-only with the token succeeds" run env AIO11Y_AUTH_TOKEN=$FAKE_TOKEN AIO11Y_WRITE_TOKEN="$token" \
   "$scripts/install.sh" --config-only
 check "installs the token configuration" cmp -s "$FAKE_CONFIG" "$etc/config.yaml"
+check "a given secret restarts (read at start only)" has "$FAKE_LOG/systemctl.log" "restart aio11y-otelcol"
 check "env is still 0600" mode "$etc/env" 600
 check "env holds the escaped token" has "$etc/env" 'AIO11Y_WRITE_TOKEN="t\"o\\k\$e\`n w#'"'"'1"'
 check "env keeps the saved password" has "$etc/env" 'AIO11Y_WRITE_PASSWORD="p\"a\\s\$s\`w o#rd'"'"'x"'
@@ -188,7 +189,7 @@ reset_logs
 env_before=$(<"$etc/env")
 check "config-only with the token saved succeeds" run env AIO11Y_AUTH_TOKEN=$FAKE_TOKEN "$scripts/install.sh" --config-only
 check "token saved: env is kept" [ "$(<"$etc/env")" == "$env_before" ]
-check "token saved: restarts" has "$FAKE_LOG/systemctl.log" "restart aio11y-otelcol"
+check "token saved: reloads" has "$FAKE_LOG/systemctl.log" "reload aio11y-otelcol"
 check "token saved: no warning" lacks "$tmp/out" "warning"
 cp "$tmp/served-password.yaml" "$FAKE_CONFIG"
 

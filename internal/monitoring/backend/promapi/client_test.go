@@ -57,7 +57,8 @@ func TestInstant(t *testing.T) {
 		{"metric":{"entity_id":"k2"},"value":[1700000000.5,"NaN"]}]}}`)
 	at := time.Unix(1700000000, 500*int64(time.Millisecond))
 
-	got, err := c.Instant(context.Background(), `up{entity_id=~"k1|k2"}`, at)
+	ans, err := c.Instant(context.Background(), `up{entity_id=~"k1|k2"}`, at)
+	got := ans.Series
 	if err != nil {
 		t.Fatalf("Instant: %v", err)
 	}
@@ -89,7 +90,8 @@ func TestRange(t *testing.T) {
 		{"metric":{"entity_id":"k1"},"values":[[1700000000,"1"],[1700000030,"+Inf"]]}]}}`)
 	start := time.Unix(1700000000, 0)
 
-	got, err := c.Range(context.Background(), "up", start, start.Add(time.Minute), 30*time.Second)
+	ans, err := c.Range(context.Background(), "up", start, start.Add(time.Minute), 30*time.Second)
+	got := ans.Series
 	if err != nil {
 		t.Fatalf("Range: %v", err)
 	}
@@ -108,7 +110,8 @@ func TestRange(t *testing.T) {
 
 func TestScalar(t *testing.T) {
 	c, _ := fakeAPI(t, 200, `{"status":"success","data":{"resultType":"scalar","result":[1700000000,"3"]}}`)
-	got, err := c.Instant(context.Background(), "3", time.Time{})
+	ans, err := c.Instant(context.Background(), "3", time.Time{})
+	got := ans.Series
 	if err != nil || len(got) != 1 || got[0].Points[0].V != 3 {
 		t.Errorf("Instant scalar = %+v, %v", got, err)
 	}
@@ -386,5 +389,38 @@ func TestTLSBadCAFile(t *testing.T) {
 		if err == nil {
 			t.Errorf("%s CA file: NewClient succeeded, want an error", name)
 		}
+	}
+}
+
+// TestPartialAnswer: a Thanos warning or a VictoriaMetrics isPartial marks the
+// answer partial; a plain answer is not.
+func TestPartialAnswer(t *testing.T) {
+	for name, tc := range map[string]struct {
+		body string
+		want bool
+	}{
+		"plain":     {`{"status":"success","data":{"resultType":"vector","result":[]}}`, false},
+		"warnings":  {`{"status":"success","warnings":["store x failed"],"data":{"resultType":"vector","result":[]}}`, true},
+		"promql":    {`{"status":"success","warnings":["PromQL warning: encountered a mix of histograms and floats","PromQL info: metric might not be a counter"],"data":{"resultType":"vector","result":[]}}`, false},
+		"mixed":     {`{"status":"success","warnings":["PromQL info: x","store x failed"],"data":{"resultType":"vector","result":[]}}`, true},
+		"isPartial": {`{"status":"success","isPartial":true,"data":{"resultType":"vector","result":[]}}`, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer srv.Close()
+			c, err := NewClient(Config{BaseURLs: []string{srv.URL}, Timeout: time.Second})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ans, err := c.Instant(context.Background(), "up", time.Time{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ans.Partial != tc.want {
+				t.Errorf("Partial = %v, want %v", ans.Partial, tc.want)
+			}
+		})
 	}
 }

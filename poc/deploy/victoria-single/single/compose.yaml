@@ -31,6 +31,10 @@ x-vmagent: &vmagent
     - -remoteWrite.maxDiskUsagePerURL=${VMAGENT_MAX_DISK_PER_URL}
     - -opentelemetry.promoteScopeMetadata=${VMAGENT_OTLP_SCOPE_LABELS}
     - -opentelemetry.usePrometheusNaming
+    # Names the remote write URLs in vmagent's metrics, which ai-o11y's
+    # health check reads to tell which storage node each vmagent writes to
+    # (hidden by default as "1:secret-url"). The URLs carry no credentials.
+    - -remoteWrite.showURL
 
 services:
   vm-a:

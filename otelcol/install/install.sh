@@ -8,7 +8,7 @@
 #     --binary ./aio11y-otelcol          (or --binary-url <URL>)
 #
 #   sudo --preserve-env=AIO11Y_AUTH_TOKEN ./install.sh --config-only
-#                                        fetch the configuration again, restart
+#                                        fetch the configuration again, reload
 #
 # Options:
 #   --server URL        ai-o11y address; on a reinstall or --config-only the
@@ -22,7 +22,10 @@
 #                       read NVML GPM (MIG SM utilization), to install next to
 #                       the collector (not given: keep the installed one, if any)
 #   --config-only       fetch the configuration of the installed target and
-#                       restart; no registration, binary or unit change
+#                       have the running collector reload it (SIGHUP, no
+#                       restart; a restart when a write secret is given, as
+#                       the service reads those at start); no registration,
+#                       binary or unit change
 #
 # Environment:
 #   AIO11Y_AUTH_TOKEN      ai-o11y's bearer token, when it requires one
@@ -39,7 +42,7 @@
 # description, and replaces the binary, configuration and unit.
 set -euo pipefail
 
-usage() { sed -n '2,39p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,42p' "$0" | sed 's/^# \{0,1\}//'; }
 die() { echo "install.sh: $*" >&2; exit 1; }
 
 server='' ns='' infra='' node='' binary='' binary_url='' gpm_binary='' config_only=false
@@ -213,8 +216,16 @@ if ! $config_only; then
   systemctl enable "$unit"
 fi
 
-# 4. Start, or restart a running collector to read what changed.
-systemctl restart "$unit"
+# 4. Start, or have a running collector read what changed. A configuration
+# alone is reloaded in place (the unit's ExecReload sends SIGHUP): the
+# collector keeps running and its queues, and collects on. A write secret is
+# read from the env file at start only, so one given restarts it, as does an
+# install, which may have replaced the binary.
+if $config_only && ! $given && systemctl is-active --quiet "$unit"; then
+  systemctl reload "$unit"
+else
+  systemctl restart "$unit"
+fi
 sleep "$settle"
 if ! systemctl is-active --quiet "$unit"; then
   journalctl -u "$unit" -n 30 --no-pager >&2 || true

@@ -19,6 +19,187 @@ const docTemplate = `{
     "host": "{{.Host}}",
     "basePath": "{{.BasePath}}",
     "paths": {
+        "/agent/binary/{platform}": {
+            "get": {
+                "description": "Download the collector binary built into this server for a platform (linux-amd64, linux-arm64). Open: the binary holds no secret, and install.sh downloads it without a token.",
+                "produces": [
+                    "application/octet-stream"
+                ],
+                "tags": [
+                    "[Deploy] Collector"
+                ],
+                "summary": "Download the collector",
+                "operationId": "GetAgentBinary",
+                "parameters": [
+                    {
+                        "enum": [
+                            "linux-amd64",
+                            "linux-arm64"
+                        ],
+                        "type": "string",
+                        "description": "Platform",
+                        "name": "platform",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "file"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/model.SimpleMsg"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/model.SimpleMsg"
+                        }
+                    }
+                }
+            }
+        },
+        "/agent/secrets": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The backend write password or token (AIO11Y_BACKEND_WRITE_PASSWORD, AIO11Y_BACKEND_WRITE_TOKEN), for an install run to give the collector. Answered to ai-o11y's token or a run token.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "[Deploy] Collector"
+                ],
+                "summary": "Get what collectors write with",
+                "operationId": "GetAgentSecrets",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/model.AgentSecretsResp"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or wrong bearer token",
+                        "schema": {
+                            "$ref": "#/definitions/model.SimpleMsg"
+                        }
+                    }
+                }
+            }
+        },
+        "/health": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Summarize the last health check: the components of each kind (VM collectors, write addresses, relays, storage nodes, readers, query addresses) by status, and the ones that are down or unknown. The checks run on an interval and save what they found; this reads that, it does not ask the storage.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "[Health] Monitoring Health"
+                ],
+                "summary": "Get the monitoring health summary",
+                "operationId": "GetHealth",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/model.HealthResp"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or wrong bearer token",
+                        "schema": {
+                            "$ref": "#/definitions/model.SimpleMsg"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/model.SimpleMsg"
+                        }
+                    },
+                    "503": {
+                        "description": "Health check not running or not run yet",
+                        "schema": {
+                            "$ref": "#/definitions/model.SimpleMsg"
+                        }
+                    }
+                }
+            }
+        },
+        "/jobs/{jobId}": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Get a collector install, configuration or removal job: its status, Semaphore task and the end of the playbook's log.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "[Deploy] Collector"
+                ],
+                "summary": "Get a deploy job",
+                "operationId": "GetJob",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Job id",
+                        "name": "jobId",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/model.JobInfo"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or wrong bearer token",
+                        "schema": {
+                            "$ref": "#/definitions/model.SimpleMsg"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/model.SimpleMsg"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/model.SimpleMsg"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/model.SimpleMsg"
+                        }
+                    }
+                }
+            }
+        },
         "/metrics": {
             "get": {
                 "security": [
@@ -26,7 +207,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "List the metric catalog: the common fields, named and meant as OpenTelemetry names them, and the fields of one collector's own, each with the attribute that splits it and, for a field no collector provides yet, the reason.",
+                "description": "List the metric catalog: every field the API answers, with its unit, what one value belongs to (a VM or a sub-target such as a disk), where it comes from, and whether the configured storage answers it. Also lists the views a field can be asked for.",
                 "produces": [
                     "application/json"
                 ],
@@ -51,17 +232,14 @@ const docTemplate = `{
                 }
             }
         },
-        "/query": {
-            "post": {
+        "/metrics/{field}": {
+            "get": {
                 "security": [
                     {
                         "BearerAuth": []
                     }
                 ],
-                "description": "Query one metric over targets named by id or selected by their attributes, as one value per series or as a graph from start to end. The answer carries the series and the targets they belong to.",
-                "consumes": [
-                    "application/json"
-                ],
+                "description": "Answer one field for a set of targets in one of the fixed views (GET /metrics lists them). Targets are targetId (repeatable) or, without one, every target whose attributes match the select.\u003cattribute\u003e parameters, such as select.provider=aws. With from, to and step the answer is a graph (shape range); without, one value per series (shape instant, or top for the top and bottom views). A sub-target is picked by a parameter named after its kind, such as disk=sda. A field the storage cannot answer gives 422 with supported false and the reason.",
                 "produces": [
                     "application/json"
                 ],
@@ -69,23 +247,73 @@ const docTemplate = `{
                     "[Monitoring] Metrics"
                 ],
                 "summary": "Query a metric",
-                "operationId": "PostQuery",
+                "operationId": "GetMetric",
                 "parameters": [
                     {
-                        "description": "Query",
-                        "name": "queryReq",
-                        "in": "body",
-                        "required": true,
-                        "schema": {
-                            "$ref": "#/definitions/model.QueryReq"
-                        }
+                        "type": "string",
+                        "example": "memory.used",
+                        "description": "Field name (see GET /metrics)",
+                        "name": "field",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "enum": [
+                            "default",
+                            "top",
+                            "bottom",
+                            "vm-sum",
+                            "vm-max",
+                            "fleet-avg",
+                            "fleet-sum",
+                            "fleet-max",
+                            "fleet-min"
+                        ],
+                        "type": "string",
+                        "description": "View",
+                        "name": "view",
+                        "in": "query"
+                    },
+                    {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "collectionFormat": "multi",
+                        "description": "Target ids",
+                        "name": "targetId",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Graph start (RFC 3339)",
+                        "name": "from",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Graph end (RFC 3339); alone, the time of the value",
+                        "name": "to",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Graph step, such as 1m",
+                        "name": "step",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "How many series the top and bottom views keep (default 5)",
+                        "name": "n",
+                        "in": "query"
                     }
                 ],
                 "responses": {
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/model.QueryResp"
+                            "$ref": "#/definitions/monitoring.Result"
                         }
                     },
                     "400": {
@@ -101,15 +329,15 @@ const docTemplate = `{
                         }
                     },
                     "404": {
-                        "description": "Unknown metric or target",
+                        "description": "Unknown field or target",
                         "schema": {
                             "$ref": "#/definitions/model.SimpleMsg"
                         }
                     },
                     "422": {
-                        "description": "Metric is not supported",
+                        "description": "The storage cannot answer the field",
                         "schema": {
-                            "$ref": "#/definitions/model.SimpleMsg"
+                            "$ref": "#/definitions/monitoring.Result"
                         }
                     },
                     "500": {
@@ -470,6 +698,199 @@ const docTemplate = `{
                 }
             }
         },
+        "/targets/{targetId}/agent": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Install (or reinstall) the collector on the target's VM through Semaphore, in the background: the VM is reached with the SSH key CB-Tumblebug holds for it, which is registered in Semaphore for this run only. The VM registers itself, fetches its configuration and downloads the collector from ai-o11y (AIO11Y_PUBLIC_URL), with a token that opens only those routes and ends with the run. Poll the job for the outcome.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "[Deploy] Collector"
+                ],
+                "summary": "Install the collector on a target's VM",
+                "operationId": "PostTargetAgent",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Target id (CB-Tumblebug node Uid)",
+                        "name": "targetId",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "202": {
+                        "description": "Accepted",
+                        "schema": {
+                            "$ref": "#/definitions/model.JobInfo"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or wrong bearer token",
+                        "schema": {
+                            "$ref": "#/definitions/model.SimpleMsg"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/model.SimpleMsg"
+                        }
+                    },
+                    "409": {
+                        "description": "A job is already running on the target",
+                        "schema": {
+                            "$ref": "#/definitions/model.SimpleMsg"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/model.SimpleMsg"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/model.SimpleMsg"
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Stop and remove the collector, its configuration and disk queue from the target's VM, in the background. The target stays registered and its stored series stay in the backend. Poll the job for the outcome.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "[Deploy] Collector"
+                ],
+                "summary": "Remove the collector from a target's VM",
+                "operationId": "DeleteTargetAgent",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Target id (CB-Tumblebug node Uid)",
+                        "name": "targetId",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "202": {
+                        "description": "Accepted",
+                        "schema": {
+                            "$ref": "#/definitions/model.JobInfo"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or wrong bearer token",
+                        "schema": {
+                            "$ref": "#/definitions/model.SimpleMsg"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/model.SimpleMsg"
+                        }
+                    },
+                    "409": {
+                        "description": "A job is already running on the target",
+                        "schema": {
+                            "$ref": "#/definitions/model.SimpleMsg"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/model.SimpleMsg"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/model.SimpleMsg"
+                        }
+                    }
+                }
+            }
+        },
+        "/targets/{targetId}/agent/config": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Have the collector on the target's VM fetch its configuration again and reload it in place (SIGHUP), without a restart, in the background. The new configuration is validated on the VM first; one that does not validate leaves the running one. Poll the job for the outcome.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "[Deploy] Collector"
+                ],
+                "summary": "Apply a target's collector configuration",
+                "operationId": "PostTargetAgentConfig",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Target id (CB-Tumblebug node Uid)",
+                        "name": "targetId",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "202": {
+                        "description": "Accepted",
+                        "schema": {
+                            "$ref": "#/definitions/model.JobInfo"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or wrong bearer token",
+                        "schema": {
+                            "$ref": "#/definitions/model.SimpleMsg"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/model.SimpleMsg"
+                        }
+                    },
+                    "409": {
+                        "description": "A job is already running on the target",
+                        "schema": {
+                            "$ref": "#/definitions/model.SimpleMsg"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/model.SimpleMsg"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/model.SimpleMsg"
+                        }
+                    }
+                }
+            }
+        },
         "/targets/{targetId}/collectorConfig": {
             "get": {
                 "security": [
@@ -500,6 +921,136 @@ const docTemplate = `{
                         "description": "Collector configuration (YAML)",
                         "schema": {
                             "type": "string"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or wrong bearer token",
+                        "schema": {
+                            "$ref": "#/definitions/model.SimpleMsg"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/model.SimpleMsg"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/model.SimpleMsg"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/model.SimpleMsg"
+                        }
+                    }
+                }
+            }
+        },
+        "/targets/{targetId}/jobs": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "List the collector jobs of a target, newest first (up to 50).",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "[Deploy] Collector"
+                ],
+                "summary": "List a target's deploy jobs",
+                "operationId": "GetTargetJobs",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Target id (CB-Tumblebug node Uid)",
+                        "name": "targetId",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/model.JobListResp"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or wrong bearer token",
+                        "schema": {
+                            "$ref": "#/definitions/model.SimpleMsg"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/model.SimpleMsg"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/model.SimpleMsg"
+                        }
+                    }
+                }
+            }
+        },
+        "/targets/{targetId}/labels": {
+            "patch": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Set and remove a target's labels. A label is the attribute label.\u003cname\u003e: queries select by it at once (select.label.\u003cname\u003e=\u003cvalue\u003e), with no change on the VM, and it stays when the platform describes the target again.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "[Monitoring] Targets"
+                ],
+                "summary": "Set a target's labels",
+                "operationId": "PatchTargetLabels",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Target id (CB-Tumblebug node Uid)",
+                        "name": "targetId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Labels to set and remove",
+                        "name": "labels",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/model.LabelsReq"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/model.TargetInfo"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/model.SimpleMsg"
                         }
                     },
                     "401": {
@@ -587,21 +1138,388 @@ const docTemplate = `{
                     }
                 }
             }
+        },
+        "/targets/{targetId}/subtargets": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "List the sub-targets of one kind the storage holds for a target, such as its disks, so a view can be asked for one of them (GET /metrics/{field}?disk=sda).",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "[Monitoring] Metrics"
+                ],
+                "summary": "List a target's sub-targets",
+                "operationId": "GetTargetSubTargets",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Target id (CB-Tumblebug node Uid)",
+                        "name": "targetId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "enum": [
+                            "disk",
+                            "mount",
+                            "interface",
+                            "gpu",
+                            "mig",
+                            "process"
+                        ],
+                        "type": "string",
+                        "description": "Sub-target kind",
+                        "name": "kind",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/model.SubTargetListResp"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/model.SimpleMsg"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or wrong bearer token",
+                        "schema": {
+                            "$ref": "#/definitions/model.SimpleMsg"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/model.SimpleMsg"
+                        }
+                    },
+                    "502": {
+                        "description": "The metrics backend did not answer",
+                        "schema": {
+                            "$ref": "#/definitions/model.SimpleMsg"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/model.SimpleMsg"
+                        }
+                    }
+                }
+            }
+        },
+        "/topology": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Return the monitoring path as a graph from the last health check: its components in columns in the order data flows (VM collectors, write addresses, relays, storage nodes, readers, query addresses), the connections between them that a component or configuration names as links, each with its status and since when, the recent rates of received samples, and the latest status changes. A storage node counts as down when its health address does not answer or samples stop arriving at it.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "[Health] Monitoring Health"
+                ],
+                "summary": "Get the monitoring topology",
+                "operationId": "GetTopology",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/model.TopologyResp"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or wrong bearer token",
+                        "schema": {
+                            "$ref": "#/definitions/model.SimpleMsg"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/model.SimpleMsg"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/model.SimpleMsg"
+                        }
+                    }
+                }
+            }
         }
     },
     "definitions": {
-        "model.AttributeInfo": {
+        "model.AgentSecretsResp": {
             "type": "object",
             "properties": {
-                "name": {
-                    "type": "string",
-                    "example": "cpu.mode"
+                "writePassword": {
+                    "type": "string"
                 },
-                "values": {
+                "writeToken": {
+                    "type": "string"
+                }
+            }
+        },
+        "model.ComponentStatus": {
+            "type": "object",
+            "properties": {
+                "checkedAt": {
+                    "type": "string"
+                },
+                "detail": {
+                    "description": "Detail is what the check learned of the component, such as a VM's\nlast sample per collector (last_seen.\u003ccollector\u003e), a node's current\nrate of received samples (ingest_rate) or whether a node that came\nback was sent what it missed (last_recovery).",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
+                "id": {
+                    "description": "ID is the kind, a colon and the component's own name.",
+                    "type": "string",
+                    "example": "query:http://thanos-query-1:10902"
+                },
+                "kind": {
+                    "description": "Kind is the column of the picture, in the order data flows: vm (a VM's\ncollector), write (a write address), relay (passes writes on, such as\na vmagent or vminsert), store (keeps samples: vmstorage, single-node\nVictoriaMetrics, Prometheus, Thanos Receive), read (reads the storage\nnodes: vmselect, Thanos Sidecar or Store Gateway), query (a query\naddress) or other (such as a Thanos Compactor).",
+                    "type": "string",
+                    "enum": [
+                        "vm",
+                        "write",
+                        "relay",
+                        "store",
+                        "read",
+                        "query",
+                        "other"
+                    ],
+                    "example": "query"
+                },
+                "name": {
+                    "description": "Name is the component's display name: a VM's target name, an address.",
+                    "type": "string",
+                    "example": "http://thanos-query-1:10902"
+                },
+                "rates": {
+                    "description": "Rates are the component's recent rates of received samples per\nsecond, oldest first: a storage component's own counter, or for a\nwrite address with none, what the collectors sent to it.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/model.RatePoint"
+                    }
+                },
+                "reason": {
+                    "description": "Reason says why the component is not up.",
+                    "type": "string",
+                    "example": "no sample for 2m30s"
+                },
+                "since": {
+                    "description": "Since is when the component's status last changed.",
+                    "type": "string"
+                },
+                "status": {
+                    "type": "string",
+                    "enum": [
+                        "up",
+                        "down",
+                        "unknown"
+                    ],
+                    "example": "up"
+                },
+                "type": {
+                    "description": "Type is the program the component runs, such as vmagent or prometheus;\nempty when it could not be told.",
+                    "type": "string",
+                    "example": "vmstorage"
+                }
+            }
+        },
+        "model.HealthEvent": {
+            "type": "object",
+            "properties": {
+                "at": {
+                    "type": "string"
+                },
+                "from": {
+                    "type": "string",
+                    "example": "up"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "kind": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "reason": {
+                    "type": "string",
+                    "example": "no samples arriving"
+                },
+                "to": {
+                    "type": "string",
+                    "example": "down"
+                }
+            }
+        },
+        "model.HealthResp": {
+            "type": "object",
+            "properties": {
+                "checkedAt": {
+                    "type": "string"
+                },
+                "counts": {
+                    "description": "Counts are the components per kind and status.",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "integer"
+                        }
+                    }
+                },
+                "problems": {
+                    "description": "Problems are the components that are down or unknown.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/model.ComponentStatus"
+                    }
+                },
+                "status": {
+                    "description": "Status is down when any component is down, unknown when none is down\nbut some is unknown, up otherwise.",
+                    "type": "string",
+                    "enum": [
+                        "up",
+                        "down",
+                        "unknown"
+                    ],
+                    "example": "up"
+                }
+            }
+        },
+        "model.JobInfo": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "description": "Action is install, config (fetch the configuration again and reload)\nor uninstall.",
+                    "type": "string",
+                    "enum": [
+                        "install",
+                        "config",
+                        "uninstall"
+                    ],
+                    "example": "install"
+                },
+                "error": {
+                    "description": "Error says why a failed job failed.",
+                    "type": "string"
+                },
+                "finishedAt": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string",
+                    "example": "5f0c2a1e-8b9d-4c3e-9f1a-2b3c4d5e6f70"
+                },
+                "output": {
+                    "description": "Output is the end of the playbook's log.",
                     "type": "array",
                     "items": {
                         "type": "string"
                     }
+                },
+                "startedAt": {
+                    "type": "string"
+                },
+                "status": {
+                    "description": "Status interrupted: ai-o11y stopped while the job ran and, on its next\nstart, Semaphore could not tell how the job ended (its task was still\nrunning and was stopped, or Semaphore did not answer). What the VM\nended up with is unknown; run the job again.",
+                    "type": "string",
+                    "enum": [
+                        "running",
+                        "success",
+                        "failed",
+                        "interrupted"
+                    ],
+                    "example": "running"
+                },
+                "targetId": {
+                    "type": "string",
+                    "example": "d44ikdomt0tac4ejrmmg"
+                },
+                "taskId": {
+                    "description": "TaskID is the Semaphore task, 0 when none started.",
+                    "type": "integer",
+                    "example": 12
+                }
+            }
+        },
+        "model.JobListResp": {
+            "type": "object",
+            "properties": {
+                "jobs": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/model.JobInfo"
+                    }
+                }
+            }
+        },
+        "model.LabelsReq": {
+            "type": "object",
+            "properties": {
+                "remove": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "set": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "model.LinkStatus": {
+            "type": "object",
+            "properties": {
+                "from": {
+                    "type": "string",
+                    "example": "vm:node-uid-1"
+                },
+                "reason": {
+                    "type": "string"
+                },
+                "since": {
+                    "type": "string"
+                },
+                "status": {
+                    "description": "Status standby is a write address a collector keeps in reserve: in\nfailover order after the one it sends to, used while that one fails.",
+                    "type": "string",
+                    "enum": [
+                        "up",
+                        "down",
+                        "unknown",
+                        "standby"
+                    ],
+                    "example": "up"
+                },
+                "to": {
+                    "type": "string",
+                    "example": "write:http://thanos-receive:19291/api/v1/otlp/v1/metrics"
                 }
             }
         },
@@ -610,28 +1528,11 @@ const docTemplate = `{
             "properties": {
                 "area": {
                     "type": "string",
-                    "example": "cpu"
-                },
-                "attribute": {
-                    "description": "Attribute splits the field: a query names it in where or splitBy.",
-                    "allOf": [
-                        {
-                            "$ref": "#/definitions/model.AttributeInfo"
-                        }
-                    ]
+                    "example": "memory"
                 },
                 "description": {
                     "type": "string",
-                    "example": "Share of CPU time in each cpu.mode. Without one, the share not idle."
-                },
-                "dimension": {
-                    "description": "Dimension is the attribute that splits the field within a target, such\nas system.device.name; within collapses it.",
-                    "type": "string",
-                    "example": ""
-                },
-                "gap": {
-                    "type": "string",
-                    "example": ""
+                    "example": "Memory in the used state."
                 },
                 "kind": {
                     "type": "string",
@@ -640,35 +1541,42 @@ const docTemplate = `{
                         "rate",
                         "info"
                     ],
-                    "example": "rate"
+                    "example": "gauge"
                 },
                 "name": {
                     "type": "string",
-                    "example": "system.cpu.utilization"
+                    "example": "memory.used"
+                },
+                "reason": {
+                    "type": "string",
+                    "example": ""
                 },
                 "requires": {
-                    "description": "Requires lists what a target needs to have the field, such as \"os:linux\".",
                     "type": "array",
                     "items": {
                         "type": "string"
                     }
                 },
-                "schema": {
-                    "description": "Schema is empty for a common field and names the collector otherwise.",
+                "source": {
                     "type": "string",
-                    "example": ""
+                    "example": "hostmetrics system.memory.usage state=used"
                 },
                 "supported": {
-                    "description": "Supported is false when no collector provides the field yet; Gap says why.",
+                    "description": "Supported is false when the configured storage cannot answer the field;\nReason says why.",
                     "type": "boolean",
                     "example": true
                 },
-                "unit": {
+                "target": {
+                    "description": "Target is what one value belongs to: vm, or a sub-target of it (disk,\nmount, interface, gpu, mig, process).",
                     "type": "string",
-                    "example": "1"
+                    "example": "vm"
+                },
+                "unit": {
+                    "description": "Unit is the OpenTelemetry unit notation, such as By or 1 (a share).",
+                    "type": "string",
+                    "example": "By"
                 },
                 "zeroFill": {
-                    "description": "ZeroFill is true when a query can take a missing value as 0 (fillZero).",
                     "type": "boolean",
                     "example": false
                 }
@@ -682,136 +1590,27 @@ const docTemplate = `{
                     "items": {
                         "$ref": "#/definitions/model.MetricInfo"
                     }
+                },
+                "views": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/model.ViewInfo"
+                    }
                 }
             }
         },
-        "model.PointInfo": {
+        "model.RatePoint": {
             "type": "object",
             "properties": {
+                "gap": {
+                    "type": "boolean"
+                },
                 "t": {
                     "type": "string"
                 },
                 "v": {
-                    "type": "number"
-                }
-            }
-        },
-        "model.QueryReq": {
-            "type": "object",
-            "properties": {
-                "across": {
-                    "description": "Across combines the targets with fn, keeping the groupBy attributes.",
-                    "type": "string",
-                    "example": ""
-                },
-                "end": {
-                    "type": "string"
-                },
-                "fillZero": {
-                    "description": "FillZero takes a missing value as 0 for a metric whose collector does\nnot send zeros (MetricInfo.zeroFill), for targets otherwise reporting.",
-                    "type": "boolean",
-                    "example": false
-                },
-                "groupBy": {
-                    "type": "array",
-                    "items": {
-                        "type": "string"
-                    }
-                },
-                "metric": {
-                    "description": "Metric and Schema name the catalog field (see GET /metrics); Schema is\nempty for a common field.",
-                    "type": "string",
-                    "example": "system.cpu.utilization"
-                },
-                "schema": {
-                    "type": "string",
-                    "example": ""
-                },
-                "selector": {
-                    "type": "object",
-                    "additionalProperties": {
-                        "type": "string"
-                    }
-                },
-                "splitBy": {
-                    "type": "array",
-                    "items": {
-                        "type": "string"
-                    }
-                },
-                "start": {
-                    "type": "string"
-                },
-                "step": {
-                    "description": "Step makes a graph from start to end; empty asks for one value at end\n(now when end is empty).",
-                    "type": "string",
-                    "example": "1m"
-                },
-                "targetIds": {
-                    "type": "array",
-                    "items": {
-                        "type": "string"
-                    }
-                },
-                "topK": {
-                    "$ref": "#/definitions/model.TopKReq"
-                },
-                "where": {
-                    "description": "Where keeps the value of the field's attribute, such as\n{\"cpu.mode\": \"user\"}; SplitBy gives one series per value of it, such as\n[\"cpu.mode\"]. Without either the field answers its default value.",
-                    "type": "object",
-                    "additionalProperties": {
-                        "type": "string"
-                    }
-                },
-                "windowFn": {
-                    "description": "Window aggregates each series over the last windowRange with\nwindowFn: avg, min, max, sum, count or last.",
-                    "type": "string",
-                    "example": ""
-                },
-                "windowRange": {
-                    "type": "string",
-                    "example": ""
-                },
-                "within": {
-                    "description": "Within collapses the field's dimension (devices, mount points) inside\neach target with fn: avg, min, max, sum or count.",
-                    "type": "string",
-                    "example": ""
-                }
-            }
-        },
-        "model.QueryResp": {
-            "type": "object",
-            "properties": {
-                "series": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/model.SeriesInfo"
-                    }
-                },
-                "targets": {
-                    "description": "Targets describes, by id, the targets the series carry an entity_id of.",
-                    "type": "object",
-                    "additionalProperties": {
-                        "$ref": "#/definitions/model.TargetInfo"
-                    }
-                }
-            }
-        },
-        "model.SeriesInfo": {
-            "type": "object",
-            "properties": {
-                "labels": {
-                    "description": "Labels are entity_id and the attributes the series is split by, by\ntheir OpenTelemetry names.",
-                    "type": "object",
-                    "additionalProperties": {
-                        "type": "string"
-                    }
-                },
-                "points": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/model.PointInfo"
-                    }
+                    "type": "number",
+                    "example": 18.2
                 }
             }
         },
@@ -821,6 +1620,25 @@ const docTemplate = `{
                 "message": {
                     "type": "string",
                     "example": "Service is ready"
+                }
+            }
+        },
+        "model.SubTargetListResp": {
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "type": "string",
+                    "example": "disk"
+                },
+                "targetId": {
+                    "type": "string",
+                    "example": "d44ikdomt0tac4ejrmmg"
+                },
+                "values": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
                 }
             }
         },
@@ -885,24 +1703,13 @@ const docTemplate = `{
             "properties": {
                 "area": {
                     "type": "string",
-                    "example": "cpu"
-                },
-                "attribute": {
-                    "$ref": "#/definitions/model.AttributeInfo"
-                },
-                "dimension": {
-                    "type": "string",
-                    "example": ""
+                    "example": "memory"
                 },
                 "name": {
                     "type": "string",
-                    "example": "system.cpu.utilization"
+                    "example": "memory.used"
                 },
                 "reason": {
-                    "type": "string",
-                    "example": ""
-                },
-                "schema": {
                     "type": "string",
                     "example": ""
                 },
@@ -911,9 +1718,13 @@ const docTemplate = `{
                     "type": "boolean",
                     "example": true
                 },
+                "target": {
+                    "type": "string",
+                    "example": "vm"
+                },
                 "unit": {
                     "type": "string",
-                    "example": "1"
+                    "example": "By"
                 }
             }
         },
@@ -1031,22 +1842,138 @@ const docTemplate = `{
                 }
             }
         },
-        "model.TopKReq": {
+        "model.TopologyResp": {
             "type": "object",
             "properties": {
-                "desc": {
+                "checkedAt": {
+                    "type": "string"
+                },
+                "events": {
+                    "description": "Events are the latest status changes, newest first.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/model.HealthEvent"
+                    }
+                },
+                "links": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/model.LinkStatus"
+                    }
+                },
+                "nodes": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/model.ComponentStatus"
+                    }
+                }
+            }
+        },
+        "model.ViewInfo": {
+            "type": "object",
+            "properties": {
+                "description": {
+                    "type": "string",
+                    "example": "Sub-targets added up per VM, such as every disk of a VM"
+                },
+                "name": {
+                    "type": "string",
+                    "example": "vm-sum"
+                },
+                "subTargetsOnly": {
+                    "description": "SubTargetsOnly views apply only to a field with a sub-target.",
+                    "type": "boolean",
+                    "example": true
+                }
+            }
+        },
+        "monitoring.Result": {
+            "type": "object",
+            "properties": {
+                "metric": {
+                    "type": "string",
+                    "example": "disk.io.read"
+                },
+                "partial": {
+                    "description": "Partial is true when the storage answered with only some of its stores.",
+                    "type": "boolean",
+                    "example": false
+                },
+                "reason": {
+                    "type": "string",
+                    "example": ""
+                },
+                "series": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/monitoring.ResultSeries"
+                    }
+                },
+                "shape": {
+                    "enum": [
+                        "range",
+                        "instant",
+                        "top"
+                    ],
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/monitoring.Shape"
+                        }
+                    ],
+                    "example": "range"
+                },
+                "supported": {
+                    "description": "Supported is false when the field cannot be answered; Reason says why\nand the result has no series.",
                     "type": "boolean",
                     "example": true
                 },
-                "n": {
-                    "type": "integer",
-                    "example": 5
+                "timestamps": {
+                    "description": "Timestamps are the points of a range result, in Unix seconds; every\nseries has one value per timestamp.",
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
                 },
-                "perLabel": {
+                "unit": {
                     "type": "string",
-                    "example": ""
+                    "example": "By/s"
                 }
             }
+        },
+        "monitoring.ResultSeries": {
+            "type": "object",
+            "properties": {
+                "target": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
+                "value": {
+                    "description": "Value is an instant or top result's value; null when it is not a number.",
+                    "type": "number"
+                },
+                "values": {
+                    "description": "Values are a range result's values, null where the series has no point.",
+                    "type": "array",
+                    "items": {
+                        "type": "number"
+                    }
+                }
+            }
+        },
+        "monitoring.Shape": {
+            "type": "string",
+            "enum": [
+                "range",
+                "instant",
+                "top"
+            ],
+            "x-enum-varnames": [
+                "ShapeRange",
+                "ShapeInstant",
+                "ShapeTop"
+            ]
         }
     },
     "securityDefinitions": {

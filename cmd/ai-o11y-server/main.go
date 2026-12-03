@@ -16,16 +16,21 @@ import (
 	"time"
 
 	"github.com/rs/zerolog/log"
+	"gorm.io/gorm"
 
 	"github.com/cloud-barista/ai-o11y/internal/config"
+	"github.com/cloud-barista/ai-o11y/internal/deploy"
+	"github.com/cloud-barista/ai-o11y/internal/deploy/semaphore"
 	"github.com/cloud-barista/ai-o11y/internal/monitoring"
+	"github.com/cloud-barista/ai-o11y/internal/monitoring/backend/node"
 	"github.com/cloud-barista/ai-o11y/internal/monitoring/backend/promapi"
+	"github.com/cloud-barista/ai-o11y/internal/monitoring/backend/promql"
 	"github.com/cloud-barista/ai-o11y/internal/monitoring/backend/thanos"
 	"github.com/cloud-barista/ai-o11y/internal/monitoring/backend/victoria"
 	"github.com/cloud-barista/ai-o11y/internal/monitoring/catalog"
 	"github.com/cloud-barista/ai-o11y/internal/monitoring/collector"
+	"github.com/cloud-barista/ai-o11y/internal/monitoring/health"
 	"github.com/cloud-barista/ai-o11y/internal/monitoring/mapping"
-	"github.com/cloud-barista/ai-o11y/internal/monitoring/query"
 	"github.com/cloud-barista/ai-o11y/internal/monitoring/source/tumblebug"
 	"github.com/cloud-barista/ai-o11y/internal/rest"
 )
@@ -65,6 +70,16 @@ func main() {
 		os.Exit(1)
 	}
 
+	// Deploy jobs outlive their requests and end with the server: a stopped
+	// run stops its Semaphore task and deletes the key registered for it.
+	runCtx, stopRuns := context.WithCancel(context.Background())
+	defer stopRuns()
+	if deps.Deploy != nil {
+		deps.Deploy.Ctx = runCtx
+		// Jobs a previous run left running, as after a crash.
+		deps.Deploy.Recover()
+	}
+
 	server := rest.NewServer(cfg, deps)
 
 	errCh := make(chan error, 1)
@@ -73,6 +88,10 @@ func main() {
 	}()
 	rest.MarkReady()
 	log.Info().Int("port", server.Port()).Str("basePath", rest.BasePath).Msg("AI-O11y server started")
+
+	checkCtx, stopChecks := context.WithCancel(context.Background())
+	defer stopChecks()
+	startHealthCheck(checkCtx, cfg, deps)
 
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
@@ -93,6 +112,36 @@ func main() {
 		log.Error().Err(err).Msg("Failed to shut down cleanly")
 		os.Exit(1)
 	}
+	if deps.Deploy != nil {
+		// Running jobs stop their Semaphore tasks, delete what they registered
+		// and save their end. Those that do not finish in time are ended by
+		// Recover on the next start.
+		stopRuns()
+		done := make(chan struct{})
+		go func() {
+			deps.Deploy.Wait()
+			close(done)
+		}()
+		select {
+		case <-done:
+		case <-ctx.Done():
+			log.Warn().Msg("Deploy jobs did not end in time; the next start ends them")
+		}
+	}
+}
+
+// startHealthCheck runs the health check in the background when the
+// database and the metrics backend are configured; without either there is
+// nothing to check against or to keep the result in.
+func startHealthCheck(ctx context.Context, cfg *config.Config, deps rest.Deps) {
+	if deps.HealthCheck == nil {
+		log.Warn().Msg("Health check is off: it needs the database and the metrics backend")
+		return
+	}
+	h := cfg.Health
+	go deps.HealthCheck.Run(ctx, h.Interval, h.NodeInterval)
+	log.Info().Dur("vmInterval", h.Interval).Dur("nodeInterval", h.NodeInterval).Dur("staleAfter", h.StaleAfter).
+		Int("gatewayFiles", len(cfg.Backend.Gateways)).Msg("Health check started")
 }
 
 // newTargetSources registers the target source providers the configuration
@@ -121,7 +170,7 @@ func newTargetSources(cfg *config.Config) (*monitoring.Registry[monitoring.Targe
 // the target table needs the database, syncing it also the management
 // platform, and queries and collector configuration the metrics backend.
 func newDeps(cfg *config.Config, sources *monitoring.Registry[monitoring.TargetSource]) (rest.Deps, error) {
-	cat, err := catalog.New(catalog.Builtin())
+	cat, err := catalog.Load()
 	if err != nil {
 		return rest.Deps{}, fmt.Errorf("built-in metric catalog: %w", err)
 	}
@@ -134,6 +183,7 @@ func newDeps(cfg *config.Config, sources *monitoring.Registry[monitoring.TargetS
 		Collectors: []monitoring.CollectorKind{collector.Hostmetrics{}, collector.NvidiaGPU{}, collector.AMDGPU{}},
 		CollectorOptions: collector.Options{
 			TelemetryPort:   cfg.Collector.TelemetryPort,
+			SelfReportPort:  cfg.Collector.SelfReportPort,
 			StorageDir:      cfg.Collector.StorageDir,
 			WriteMode:       collector.WriteMode(cfg.Backend.WriteMode),
 			LogsEndpoints:   writeEndpoints(cfg.Backend.LogsWriteURLs, access),
@@ -144,10 +194,12 @@ func newDeps(cfg *config.Config, sources *monitoring.Registry[monitoring.TargetS
 		deps.Source = src
 	}
 
+	var db *gorm.DB
 	if cfg.DB.Host == "" {
 		log.Warn().Msg("AIO11Y_DB_HOST is not set: target routes and queries are unavailable")
 	} else {
-		db, err := mapping.OpenDB(mapping.DBConfig{
+		var err error
+		db, err = mapping.OpenDB(mapping.DBConfig{
 			Host: cfg.DB.Host, Port: cfg.DB.Port, Name: cfg.DB.Name, User: cfg.DB.User, Password: cfg.DB.Password,
 			ConnectTimeout: cfg.DB.ConnectTimeout, ReadTimeout: cfg.DB.ReadTimeout, WriteTimeout: cfg.DB.WriteTimeout,
 		})
@@ -156,17 +208,36 @@ func newDeps(cfg *config.Config, sources *monitoring.Registry[monitoring.TargetS
 		}
 		store := mapping.NewStore(db, tumblebug.ProviderName)
 		deps.Targets = store
+		hs, err := health.NewDBStore(db)
+		if err != nil {
+			return rest.Deps{}, err
+		}
+		deps.Health = hs
 		if deps.Source != nil {
 			deps.Syncer = mapping.NewSyncer(store, deps.Source, mapping.DefaultSyncPause)
 		}
 	}
 
-	b, err := newBackend(cfg, query.PromQL{Catalog: cat}, access)
+	b, err := newBackend(cfg, cat, access)
 	if err != nil {
 		return rest.Deps{}, err
 	}
 	if b != nil {
 		deps.Backend = b
+	}
+	deps.AgentSecrets = rest.AgentSecrets{WritePassword: cfg.Deploy.WritePassword, WriteToken: cfg.Deploy.WriteToken}
+	deps.CollectorBinaryDir = cfg.Deploy.BinaryDir
+	if err := newDeploy(cfg, &deps, db); err != nil {
+		return rest.Deps{}, err
+	}
+	if deps.Health != nil && deps.Backend != nil && deps.Targets != nil {
+		h := cfg.Health
+		deps.HealthCheck = &health.Checker{
+			Backend: deps.Backend, Targets: deps.Targets, Store: deps.Health,
+			StaleAfter: h.StaleAfter, IngestWindow: h.IngestWindow, DropRatio: h.DropRatio,
+			ForgetAfter: h.ForgetAfter, RecoveryWindow: h.RecoveryWindow,
+			Failover: cfg.Backend.WriteMode == config.WriteFailover,
+		}
 	}
 	return deps, nil
 }
@@ -175,7 +246,7 @@ func newDeps(cfg *config.Config, sources *monitoring.Registry[monitoring.TargetS
 // write addresses written to as access says (see writeAccess). It returns nil
 // when no query URL is set, leaving queries and collector configuration
 // unavailable.
-func newBackend(cfg *config.Config, renderer query.PromQL, access monitoring.Endpoint) (monitoring.Backend, error) {
+func newBackend(cfg *config.Config, cat monitoring.FieldCatalog, access monitoring.Endpoint) (monitoring.Backend, error) {
 	bc := cfg.Backend
 	if len(bc.QueryURLs) == 0 {
 		log.Warn().Msg("AIO11Y_BACKEND_QUERY_URL is not set: queries and collector configuration are unavailable")
@@ -185,7 +256,7 @@ func newBackend(cfg *config.Config, renderer query.PromQL, access monitoring.End
 		log.Warn().Msg("AIO11Y_BACKEND_WRITE_URL is not set: collector configuration is unavailable")
 	}
 	write := writeEndpoints(bc.WriteURLs, access)
-	limits := query.ChunkLimits{MaxIDs: bc.MaxIDs, MaxConcurrent: bc.MaxConcurrent}
+	limits := promql.ChunkLimits{MaxIDs: bc.MaxIDs, MaxConcurrent: bc.MaxConcurrent}
 	var headers map[string]string
 	switch {
 	case bc.QueryUsername != "":
@@ -201,16 +272,54 @@ func newBackend(cfg *config.Config, renderer query.PromQL, access monitoring.End
 	case config.BackendVictoria:
 		return victoria.New(victoria.Config{
 			QueryURLs: bc.QueryURLs, Write: write, Timeout: bc.Timeout, ConnectTimeout: bc.ConnectTimeout, Limits: limits, Headers: headers,
-			TLS: tlsCfg, PartialResponse: bc.PartialResponse,
-		}, renderer)
+			TLS: tlsCfg, PartialResponse: bc.PartialResponse, InsertMetricsURLs: bc.InsertMetricsURLs, Gateways: gateways(bc.Gateways), Extras: bc.ExtraComponentURLs,
+		}, cat)
 	case config.BackendThanos:
 		return thanos.New(thanos.Config{
 			QueryURLs: bc.QueryURLs, Write: write, Timeout: bc.Timeout, ConnectTimeout: bc.ConnectTimeout, Limits: limits, Headers: headers,
-			TLS: tlsCfg, PartialResponse: bc.PartialResponse,
-		}, renderer)
+			TLS: tlsCfg, PartialResponse: bc.PartialResponse, Gateways: gateways(bc.Gateways), Extras: bc.ExtraComponentURLs,
+		}, cat)
 	default:
 		return nil, fmt.Errorf("unknown metrics backend %q", bc.Provider)
 	}
+}
+
+// newDeploy turns deployment on when Semaphore is configured: it needs the
+// target store (jobs are kept with it) and CB-Tumblebug, which holds the VMs'
+// keys.
+func newDeploy(cfg *config.Config, deps *rest.Deps, db *gorm.DB) error {
+	d := cfg.Deploy
+	if d.SemaphoreURL == "" {
+		return nil
+	}
+	access, ok := deps.Source.(deploy.AccessSource)
+	if db == nil || deps.Targets == nil || !ok {
+		log.Warn().Msg("Deployment is off: AIO11Y_DEPLOY_SEMAPHORE_URL is set but it needs the database and CB-Tumblebug")
+		return nil
+	}
+	jobs, err := deploy.NewDBStore(db)
+	if err != nil {
+		return err
+	}
+	deps.RunTokens = &deploy.Tokens{}
+	deps.Deploy = &deploy.Service{
+		Targets: deps.Targets, Access: access, Jobs: jobs, Tokens: deps.RunTokens, ServerURL: d.PublicURL,
+		Runner: semaphore.NewClient(semaphore.Config{
+			URL: d.SemaphoreURL, Token: d.SemaphoreToken, Username: d.SemaphoreUsername, Password: d.SemaphorePassword,
+			Project: d.SemaphoreProject, PlaybookDir: d.PlaybookDir, Timeout: d.Timeout,
+		}),
+	}
+	log.Info().Str("semaphore", d.SemaphoreURL).Str("publicURL", d.PublicURL).Msg("Deployment through Semaphore is on")
+	return nil
+}
+
+// gateways are the configured gateway files as the backends take them.
+func gateways(in []config.GatewayFile) []node.GatewayFile {
+	out := make([]node.GatewayFile, 0, len(in))
+	for _, g := range in {
+		out = append(out, node.GatewayFile{Bases: g.Bases, File: g.File})
+	}
+	return out
 }
 
 // writeEndpoints are the write addresses urls, each written to as access

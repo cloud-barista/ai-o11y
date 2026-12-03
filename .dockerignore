@@ -9,3 +9,6 @@ otelcol/_build/
 otelcol/_tools/
 .git
 .claude
+# Local working documents, never part of an image.
+_bmad/
+_bmad-output/

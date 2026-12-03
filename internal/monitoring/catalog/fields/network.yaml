@@ -1,0 +1,86 @@
+# yaml-language-server: $schema=./fields.schema.json
+# network fields. Format and allowed values: fields.schema.json; see README.md.
+- name: network.io
+  area: network
+  unit: "By/s"
+  kind: rate
+  target: interface
+  description: "Bytes, sent and received together."
+  source: "hostmetrics system.network.io, all directions"
+- name: network.io.transmit
+  area: network
+  unit: "By/s"
+  kind: rate
+  target: interface
+  description: "Bytes, transmit only."
+  source: "hostmetrics system.network.io direction=transmit"
+- name: network.io.receive
+  area: network
+  unit: "By/s"
+  kind: rate
+  target: interface
+  description: "Bytes, receive only."
+  source: "hostmetrics system.network.io direction=receive"
+- name: network.packets
+  area: network
+  unit: "{packet}/s"
+  kind: rate
+  target: interface
+  description: "Packets, sent and received together."
+  source: "hostmetrics system.network.packets, all directions"
+- name: network.packets.transmit
+  area: network
+  unit: "{packet}/s"
+  kind: rate
+  target: interface
+  description: "Packets, transmit only."
+  source: "hostmetrics system.network.packets direction=transmit"
+- name: network.packets.receive
+  area: network
+  unit: "{packet}/s"
+  kind: rate
+  target: interface
+  description: "Packets, receive only."
+  source: "hostmetrics system.network.packets direction=receive"
+- name: network.errors
+  area: network
+  unit: "{error}/s"
+  kind: rate
+  target: interface
+  description: "Errors, sent and received together."
+  source: "hostmetrics system.network.errors, all directions"
+- name: network.errors.transmit
+  area: network
+  unit: "{error}/s"
+  kind: rate
+  target: interface
+  description: "Errors, transmit only."
+  source: "hostmetrics system.network.errors direction=transmit"
+- name: network.errors.receive
+  area: network
+  unit: "{error}/s"
+  kind: rate
+  target: interface
+  description: "Errors, receive only."
+  source: "hostmetrics system.network.errors direction=receive"
+- name: network.dropped
+  area: network
+  unit: "{packet}/s"
+  kind: rate
+  target: interface
+  description: "Dropped packets, sent and received together."
+  source: "hostmetrics system.network.dropped, all directions"
+- name: network.dropped.transmit
+  area: network
+  unit: "{packet}/s"
+  kind: rate
+  target: interface
+  description: "Dropped packets, transmit only."
+  source: "hostmetrics system.network.dropped direction=transmit"
+- name: network.dropped.receive
+  area: network
+  unit: "{packet}/s"
+  kind: rate
+  target: interface
+  description: "Dropped packets, receive only."
+  source: "hostmetrics system.network.dropped direction=receive"

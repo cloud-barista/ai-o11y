@@ -1,0 +1,106 @@
+# yaml-language-server: $schema=./fields.schema.json
+# memory fields. Format and allowed values: fields.schema.json; see README.md.
+- name: memory.used
+  area: memory
+  unit: "By"
+  kind: gauge
+  description: "Memory in the used state."
+  source: "hostmetrics system.memory.usage state=used"
+- name: memory.free
+  area: memory
+  unit: "By"
+  kind: gauge
+  description: "Memory in the free state."
+  source: "hostmetrics system.memory.usage state=free"
+- name: memory.buffers
+  area: memory
+  unit: "By"
+  kind: gauge
+  description: "Memory in the buffers state."
+  source: "hostmetrics system.memory.usage state=buffered"
+- name: memory.cached
+  area: memory
+  unit: "By"
+  kind: gauge
+  description: "Memory in the cached state."
+  source: "hostmetrics system.memory.usage state=cached"
+- name: memory.inactive
+  area: memory
+  unit: "By"
+  kind: gauge
+  description: "Memory in the inactive state."
+  source: "hostmetrics system.memory.usage state=inactive"
+- name: memory.slab_reclaimable
+  area: memory
+  unit: "By"
+  kind: gauge
+  description: "Memory in the slab_reclaimable state."
+  source: "hostmetrics system.memory.usage state=slab_reclaimable"
+- name: memory.slab_unreclaimable
+  area: memory
+  unit: "By"
+  kind: gauge
+  description: "Memory in the slab_unreclaimable state."
+  source: "hostmetrics system.memory.usage state=slab_unreclaimable"
+- name: memory.limit
+  area: memory
+  unit: "By"
+  kind: gauge
+  description: "Total memory."
+  source: "hostmetrics system.memory.limit"
+- name: memory.utilization
+  area: memory
+  unit: "1"
+  kind: gauge
+  description: "Share of memory used."
+  source: "hostmetrics system.memory.utilization state=used"
+- name: memory.utilization.free
+  area: memory
+  unit: "1"
+  kind: gauge
+  description: "Share of memory in the free state."
+  source: "hostmetrics system.memory.utilization state=free"
+- name: memory.utilization.buffers
+  area: memory
+  unit: "1"
+  kind: gauge
+  description: "Share of memory in the buffers state."
+  source: "hostmetrics system.memory.utilization state=buffered"
+- name: memory.utilization.cached
+  area: memory
+  unit: "1"
+  kind: gauge
+  description: "Share of memory in the cached state."
+  source: "hostmetrics system.memory.utilization state=cached"
+- name: memory.utilization.inactive
+  area: memory
+  unit: "1"
+  kind: gauge
+  description: "Share of memory in the inactive state."
+  source: "hostmetrics system.memory.utilization state=inactive"
+- name: memory.utilization.slab_reclaimable
+  area: memory
+  unit: "1"
+  kind: gauge
+  description: "Share of memory in the slab_reclaimable state."
+  source: "hostmetrics system.memory.utilization state=slab_reclaimable"
+- name: memory.utilization.slab_unreclaimable
+  area: memory
+  unit: "1"
+  kind: gauge
+  description: "Share of memory in the slab_unreclaimable state."
+  source: "hostmetrics system.memory.utilization state=slab_unreclaimable"
+- name: memory.linux.available
+  area: memory
+  unit: "By"
+  kind: gauge
+  requires: [os:linux]
+  description: "Memory available for new work (MemAvailable)."
+  source: "hostmetrics system.linux.memory.available"
+- name: memory.linux.shared
+  area: memory
+  unit: "By"
+  kind: gauge
+  requires: [os:linux]
+  description: "Shared memory (Shmem)."
+  source: "hostmetrics system.memory.linux.shared"

@@ -57,7 +57,7 @@ func TestRenderedConfigValidates(t *testing.T) {
 			}
 			o := opts[name]
 			o.TelemetryPort = telemetryPorts[name]
-			out, err := Render(target, kinds, builtin(t), ep, o)
+			out, err := Render(target, kinds, ep, o)
 			if err != nil {
 				t.Fatalf("Render: %v", err)
 			}

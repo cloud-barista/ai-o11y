@@ -1,0 +1,100 @@
+# yaml-language-server: $schema=./fields.schema.json
+# disk fields. Format and allowed values: fields.schema.json; see README.md.
+- name: disk.io
+  area: disk
+  unit: "By/s"
+  kind: rate
+  target: disk
+  description: "Bytes, reads and writes together."
+  source: "hostmetrics system.disk.io, all directions"
+- name: disk.io.read
+  area: disk
+  unit: "By/s"
+  kind: rate
+  target: disk
+  description: "Bytes, reads only."
+  source: "hostmetrics system.disk.io direction=read"
+- name: disk.io.write
+  area: disk
+  unit: "By/s"
+  kind: rate
+  target: disk
+  description: "Bytes, writes only."
+  source: "hostmetrics system.disk.io direction=write"
+- name: disk.operations
+  area: disk
+  unit: "{operation}/s"
+  kind: rate
+  target: disk
+  description: "Completed operations, reads and writes together."
+  source: "hostmetrics system.disk.operations, all directions"
+- name: disk.operations.read
+  area: disk
+  unit: "{operation}/s"
+  kind: rate
+  target: disk
+  description: "Completed operations, reads only."
+  source: "hostmetrics system.disk.operations direction=read"
+- name: disk.operations.write
+  area: disk
+  unit: "{operation}/s"
+  kind: rate
+  target: disk
+  description: "Completed operations, writes only."
+  source: "hostmetrics system.disk.operations direction=write"
+- name: disk.operation_time
+  area: disk
+  unit: "s/s"
+  kind: rate
+  target: disk
+  description: "Time spent in operations, reads and writes together."
+  source: "hostmetrics system.disk.operation_time, all directions"
+- name: disk.operation_time.read
+  area: disk
+  unit: "s/s"
+  kind: rate
+  target: disk
+  description: "Time spent in operations, reads only."
+  source: "hostmetrics system.disk.operation_time direction=read"
+- name: disk.operation_time.write
+  area: disk
+  unit: "s/s"
+  kind: rate
+  target: disk
+  description: "Time spent in operations, writes only."
+  source: "hostmetrics system.disk.operation_time direction=write"
+- name: disk.merged
+  area: disk
+  unit: "{operation}/s"
+  kind: rate
+  target: disk
+  description: "Merged operations, reads and writes together."
+  source: "hostmetrics system.disk.merged, all directions"
+- name: disk.merged.read
+  area: disk
+  unit: "{operation}/s"
+  kind: rate
+  target: disk
+  description: "Merged operations, reads only."
+  source: "hostmetrics system.disk.merged direction=read"
+- name: disk.merged.write
+  area: disk
+  unit: "{operation}/s"
+  kind: rate
+  target: disk
+  description: "Merged operations, writes only."
+  source: "hostmetrics system.disk.merged direction=write"
+- name: disk.io_time
+  area: disk
+  unit: "s/s"
+  kind: rate
+  target: disk
+  description: "Time the device was busy, per second: its busy share."
+  source: "hostmetrics system.disk.io_time"
+- name: disk.pending_operations
+  area: disk
+  unit: "{operation}"
+  kind: gauge
+  target: disk
+  description: "I/O operations in progress."
+  source: "hostmetrics system.disk.pending_operations"

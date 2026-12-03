@@ -1,0 +1,28 @@
+# Removes the ai-o11y collector from the VM (uninstall.sh): the service, its
+# binaries, configuration and disk queue. The target stays registered in
+# ai-o11y and its series stay in the backend.
+- name: Remove the ai-o11y collector
+  hosts: all
+  become: true
+  gather_facts: false
+  vars:
+    install_dir: /opt/aio11y-install
+  tasks:
+    - name: Place the install scripts
+      ansible.builtin.include_tasks: tasks/place-scripts.yml
+
+    - name: Run uninstall.sh
+      ansible.builtin.command:
+        argv: ["{{ install_dir }}/uninstall.sh"]
+        chdir: "{{ install_dir }}"
+      register: uninstall
+      changed_when: true
+
+    - name: Remove the install folder
+      ansible.builtin.file:
+        path: "{{ install_dir }}"
+        state: absent
+
+    - name: Show the output
+      ansible.builtin.debug:
+        var: uninstall.stdout_lines

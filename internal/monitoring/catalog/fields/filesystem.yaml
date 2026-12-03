@@ -1,0 +1,67 @@
+# yaml-language-server: $schema=./fields.schema.json
+# filesystem fields. Format and allowed values: fields.schema.json; see README.md.
+- name: filesystem.used
+  area: filesystem
+  unit: "By"
+  kind: gauge
+  target: mount
+  description: "File system space in the used state."
+  source: "hostmetrics system.filesystem.usage state=used"
+- name: filesystem.free
+  area: filesystem
+  unit: "By"
+  kind: gauge
+  target: mount
+  description: "File system space in the free state."
+  source: "hostmetrics system.filesystem.usage state=free"
+- name: filesystem.reserved
+  area: filesystem
+  unit: "By"
+  kind: gauge
+  target: mount
+  description: "File system space in the reserved state."
+  source: "hostmetrics system.filesystem.usage state=reserved"
+- name: filesystem.limit
+  area: filesystem
+  unit: "By"
+  kind: gauge
+  target: mount
+  description: "File system size, reserved space included."
+  source: "hostmetrics system.filesystem.usage, all states"
+- name: filesystem.utilization
+  area: filesystem
+  unit: "1"
+  kind: gauge
+  target: mount
+  description: "Share of the file system size used."
+  source: "hostmetrics system.filesystem.usage: state=used / all states"
+- name: filesystem.utilization.free
+  area: filesystem
+  unit: "1"
+  kind: gauge
+  target: mount
+  description: "Share of the file system size in the free state."
+  source: "hostmetrics system.filesystem.usage: state=free / all states"
+- name: filesystem.utilization.reserved
+  area: filesystem
+  unit: "1"
+  kind: gauge
+  target: mount
+  description: "Share of the file system size in the reserved state."
+  source: "hostmetrics system.filesystem.usage: state=reserved / all states"
+- name: filesystem.inodes.used
+  area: filesystem
+  unit: "{inode}"
+  kind: gauge
+  target: mount
+  requires: [os:linux]
+  description: "Inodes in the used state."
+  source: "hostmetrics system.filesystem.inodes.usage state=used"
+- name: filesystem.inodes.free
+  area: filesystem
+  unit: "{inode}"
+  kind: gauge
+  target: mount
+  requires: [os:linux]
+  description: "Inodes in the free state."
+  source: "hostmetrics system.filesystem.inodes.usage state=free"

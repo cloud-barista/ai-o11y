@@ -51,7 +51,6 @@ x-vmselect: &vmselect
     - -storageNode=vmstorage-1:8401,vmstorage-2:8401,vmstorage-3:8401
     - -replicationFactor=${VM_REPLICATION_FACTOR}
     - -dedup.minScrapeInterval=${VM_DEDUP_INTERVAL}
-    - -search.denyPartialResponse
   depends_on: [vmstorage-1, vmstorage-2, vmstorage-3]
 
 # A vmauth: the entry point of collectors and ai-o11y (./vmauth.yml).

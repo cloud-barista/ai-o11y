@@ -1,0 +1,289 @@
+# yaml-language-server: $schema=./fields.schema.json
+# gpu fields. Format and allowed values: fields.schema.json; see README.md.
+- name: gpu.utilization
+  area: gpu
+  unit: "1"
+  kind: gauge
+  target: gpu
+  description: "Share of time the GPU did general work."
+  source: "nvidia-smi utilization.gpu, amd-smi usage.gfx_activity, percent / 100"
+- name: gpu.utilization.encoder
+  area: gpu
+  unit: "1"
+  kind: gauge
+  target: gpu
+  description: "Share of time the GPU's encoder was busy (NVIDIA only)."
+  source: "nvidia-smi utilization.encoder, percent / 100"
+- name: gpu.utilization.decoder
+  area: gpu
+  unit: "1"
+  kind: gauge
+  target: gpu
+  description: "Share of time the GPU's decoder was busy (NVIDIA only)."
+  source: "nvidia-smi utilization.decoder, percent / 100"
+- name: gpu.memory.used
+  area: gpu
+  unit: "By"
+  kind: gauge
+  target: gpu
+  description: "GPU memory used."
+  source: "nvidia-smi memory.used, amd-smi mem_usage.used_vram, MiB to bytes"
+- name: gpu.memory.limit
+  area: gpu
+  unit: "By"
+  kind: gauge
+  target: gpu
+  description: "Size of the GPU memory."
+  source: "nvidia-smi memory.total, amd-smi mem_usage.total_vram, MiB to bytes"
+- name: gpu.memory.utilization
+  area: gpu
+  unit: "1"
+  kind: gauge
+  target: gpu
+  description: "Share of the GPU memory used."
+  source: "nvidia-smi memory.used / memory.total, amd-smi mem_usage.used_vram / total_vram"
+- name: gpu.power
+  area: gpu
+  unit: "W"
+  kind: gauge
+  target: gpu
+  description: "Power drawn by the GPU."
+  source: "nvidia-smi power.draw, amd-smi power.socket_power"
+- name: nvidia.utilization.memory
+  area: gpu
+  unit: "%"
+  kind: gauge
+  target: gpu
+  description: "Share of time the memory was read or written."
+  source: "nvidia-smi utilization.memory"
+- name: nvidia.temperature.gpu
+  area: gpu
+  unit: "Cel"
+  kind: gauge
+  target: gpu
+  description: "GPU core temperature."
+  source: "nvidia-smi temperature.gpu"
+- name: nvidia.temperature.memory
+  area: gpu
+  unit: "Cel"
+  kind: gauge
+  target: gpu
+  description: "GPU memory temperature."
+  source: "nvidia-smi temperature.memory"
+- name: nvidia.fan.speed
+  area: gpu
+  unit: "%"
+  kind: gauge
+  target: gpu
+  description: "Fan speed the GPU asks for."
+  source: "nvidia-smi fan.speed"
+- name: nvidia.clocks.sm
+  area: gpu
+  unit: "MHz"
+  kind: gauge
+  target: gpu
+  description: "SM clock."
+  source: "nvidia-smi clocks.sm"
+- name: nvidia.clocks.mem
+  area: gpu
+  unit: "MHz"
+  kind: gauge
+  target: gpu
+  description: "Memory clock."
+  source: "nvidia-smi clocks.mem"
+- name: nvidia.pstate
+  area: gpu
+  unit: ""
+  kind: gauge
+  target: gpu
+  description: "Performance state, 0 (P0, highest) to 15 (P15, lowest)."
+  source: "nvidia-smi pstate"
+- name: nvidia.clocks_event_reasons.active
+  area: gpu
+  unit: ""
+  kind: gauge
+  target: gpu
+  description: "Bit mask of the reasons the clocks are held down."
+  source: "nvidia-smi clocks_event_reasons.active"
+- name: nvidia.ecc.errors.corrected.volatile.total
+  area: gpu
+  unit: "{error}"
+  kind: gauge
+  target: gpu
+  description: "Corrected ECC errors since the driver loaded."
+  source: "nvidia-smi ecc.errors.corrected.volatile.total"
+- name: nvidia.ecc.errors.uncorrected.volatile.total
+  area: gpu
+  unit: "{error}"
+  kind: gauge
+  target: gpu
+  description: "Uncorrected ECC errors since the driver loaded."
+  source: "nvidia-smi ecc.errors.uncorrected.volatile.total"
+- name: nvidia.ecc.errors.corrected.aggregate.total
+  area: gpu
+  unit: "{error}"
+  kind: gauge
+  target: gpu
+  description: "Corrected ECC errors over the GPU's life."
+  source: "nvidia-smi ecc.errors.corrected.aggregate.total"
+- name: nvidia.ecc.errors.uncorrected.aggregate.total
+  area: gpu
+  unit: "{error}"
+  kind: gauge
+  target: gpu
+  description: "Uncorrected ECC errors over the GPU's life."
+  source: "nvidia-smi ecc.errors.uncorrected.aggregate.total"
+- name: nvidia.retired_pages.double_bit.count
+  area: gpu
+  unit: "{page}"
+  kind: gauge
+  target: gpu
+  description: "Pages retired for double-bit ECC errors."
+  source: "nvidia-smi retired_pages.double_bit.count"
+- name: nvidia.retired_pages.pending
+  area: gpu
+  unit: ""
+  kind: gauge
+  target: gpu
+  description: "1 when a page waits to be retired at the next reboot."
+  source: "nvidia-smi retired_pages.pending"
+- name: nvidia.remapped_rows.correctable
+  area: gpu
+  unit: "{row}"
+  kind: gauge
+  target: gpu
+  description: "Rows remapped for correctable errors."
+  source: "nvidia-smi remapped_rows.correctable"
+- name: nvidia.remapped_rows.uncorrectable
+  area: gpu
+  unit: "{row}"
+  kind: gauge
+  target: gpu
+  description: "Rows remapped for uncorrectable errors."
+  source: "nvidia-smi remapped_rows.uncorrectable"
+- name: nvidia.remapped_rows.pending
+  area: gpu
+  unit: ""
+  kind: gauge
+  target: gpu
+  description: "1 when a row remap waits for a GPU reset."
+  source: "nvidia-smi remapped_rows.pending"
+- name: nvidia.remapped_rows.failure
+  area: gpu
+  unit: ""
+  kind: gauge
+  target: gpu
+  description: "1 when a row remap failed."
+  source: "nvidia-smi remapped_rows.failure"
+- name: amd.usage.umc_activity
+  area: gpu
+  unit: "%"
+  kind: gauge
+  target: gpu
+  description: "Share of time the memory controller was busy."
+  source: "amd-smi usage.umc_activity"
+- name: amd.usage.mm_activity
+  area: gpu
+  unit: "%"
+  kind: gauge
+  target: gpu
+  description: "Share of time the multimedia engine was busy."
+  source: "amd-smi usage.mm_activity"
+- name: amd.temperature.edge
+  area: gpu
+  unit: "Cel"
+  kind: gauge
+  target: gpu
+  description: "GPU temperature at the edge of the die."
+  source: "amd-smi temperature.edge"
+- name: amd.temperature.hotspot
+  area: gpu
+  unit: "Cel"
+  kind: gauge
+  target: gpu
+  description: "Hottest point of the GPU die (junction)."
+  source: "amd-smi temperature.hotspot"
+- name: amd.temperature.mem
+  area: gpu
+  unit: "Cel"
+  kind: gauge
+  target: gpu
+  description: "GPU memory temperature."
+  source: "amd-smi temperature.mem"
+- name: amd.clock.gfx_0.clk
+  area: gpu
+  unit: "MHz"
+  kind: gauge
+  target: gpu
+  description: "Clock of the first graphics domain."
+  source: "amd-smi clock.gfx_0.clk"
+- name: amd.clock.mem_0.clk
+  area: gpu
+  unit: "MHz"
+  kind: gauge
+  target: gpu
+  description: "Memory clock."
+  source: "amd-smi clock.mem_0.clk"
+- name: amd.mem_usage.used_gtt
+  area: gpu
+  unit: "MiBy"
+  kind: gauge
+  target: gpu
+  description: "Host memory mapped for the GPU (GTT) in use."
+  source: "amd-smi mem_usage.used_gtt"
+- name: amd.mem_usage.total_gtt
+  area: gpu
+  unit: "MiBy"
+  kind: gauge
+  target: gpu
+  description: "Size of the host memory the GPU can map (GTT)."
+  source: "amd-smi mem_usage.total_gtt"
+- name: amd.energy.total_energy_consumption
+  area: gpu
+  unit: "J"
+  kind: gauge
+  target: gpu
+  description: "Energy the GPU has used, a counter that only grows until it resets."
+  source: "amd-smi energy.total_energy_consumption"
+- name: amd.pcie.replay_count
+  area: gpu
+  unit: ""
+  kind: gauge
+  target: gpu
+  description: "PCIe packets replayed, a counter."
+  source: "amd-smi pcie.replay_count"
+- name: amd.ecc.total_correctable_count
+  area: gpu
+  unit: "{error}"
+  kind: gauge
+  target: gpu
+  description: "Correctable ECC errors the driver counted."
+  source: "amd-smi ecc.total_correctable_count"
+- name: amd.ecc.total_uncorrectable_count
+  area: gpu
+  unit: "{error}"
+  kind: gauge
+  target: gpu
+  description: "Uncorrectable ECC errors the driver counted."
+  source: "amd-smi ecc.total_uncorrectable_count"
+- name: amd.ecc.total_deferred_count
+  area: gpu
+  unit: "{error}"
+  kind: gauge
+  target: gpu
+  description: "Deferred ECC errors the driver counted."
+  source: "amd-smi ecc.total_deferred_count"
+- name: nvidia.xid.errors
+  area: gpu
+  unit: "{error}"
+  kind: gauge
+  target: gpu
+  description: "XID errors the NVIDIA driver logged to the kernel log since boot, all XID numbers together, as far back as the kernel's log buffer holds. A GPU with none has no series."
+  source: "nvidia_gpu receiver nvidia_kmsg.xid_errors (from /dev/kmsg)"
+- name: nvidia.mig.sm.utilization
+  area: gpu
+  unit: "1"
+  kind: gauge
+  target: mig
+  description: "Share of time the SMs of a MIG instance were busy (NVML GPM). Only Hopper and later GPUs have GPM; a GPU without it or without MIG has no series."
+  source: "nvidia_gpu receiver nvml.gpm_sm_utilization, mig instances, percent / 100"

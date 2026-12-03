@@ -20,6 +20,63 @@ type Config struct {
 	DB        DBConfig
 	Backend   BackendConfig
 	Collector CollectorConfig
+	Health    HealthConfig
+	Deploy    DeployConfig
+}
+
+// DeployConfig is how ai-o11y installs collectors on VMs through Semaphore.
+// An empty SemaphoreURL leaves deployment off.
+type DeployConfig struct {
+	SemaphoreURL      string
+	SemaphoreToken    string
+	SemaphoreUsername string
+	SemaphorePassword string
+	SemaphoreProject  string
+	// PlaybookDir is where the playbooks are inside the Semaphore container.
+	PlaybookDir string
+	// Timeout bounds one run.
+	Timeout time.Duration
+	// PublicURL is how a VM reaches ai-o11y, such as
+	// "http://192.0.2.10:8094": where install.sh registers, fetches its
+	// configuration and downloads the collector.
+	PublicURL string
+	// BinaryDir holds the collector binaries ai-o11y serves,
+	// <platform>/aio11y-otelcol.
+	BinaryDir string
+	// WritePassword and WriteToken are what collectors write to the backend
+	// with, handed to install runs; empty when the backend takes neither.
+	WritePassword string
+	WriteToken    string
+}
+
+// HealthConfig is the health check of the collectors and the metrics backend.
+type HealthConfig struct {
+	// Interval is how often the VMs' collectors are checked.
+	Interval time.Duration
+	// NodeInterval is how often the storage's components are checked.
+	NodeInterval time.Duration
+	// StaleAfter is how long a VM may go without a sample before its
+	// collector counts as down.
+	StaleAfter time.Duration
+	// IngestWindow is how far back a storage node's received samples are
+	// counted for its current rate.
+	IngestWindow time.Duration
+	// DropRatio is the share of a node's usual rate below which samples count
+	// as not arriving at it.
+	DropRatio float64
+	// ForgetAfter is how long a component the storage stopped reporting
+	// stays, down, before it is dropped.
+	ForgetAfter time.Duration
+	// RecoveryWindow is how long after a node comes back its received samples
+	// are watched for the ones it missed.
+	RecoveryWindow time.Duration
+}
+
+// GatewayFile is a vmauth gateway's configuration file and the write and
+// query addresses (by scheme, host and port) the gateway is reached at.
+type GatewayFile struct {
+	Bases []string
+	File  string
 }
 
 // CollectorConfig is about the collector configurations ai-o11y renders.
@@ -27,6 +84,10 @@ type CollectorConfig struct {
 	// TelemetryPort is the localhost port collectors serve their own metrics
 	// on; 0 turns them off.
 	TelemetryPort int
+	// SelfReportPort is the localhost port of the receiver collectors push
+	// their own metrics to, to send them on with the host's; 0 takes the
+	// collector package's default.
+	SelfReportPort int
 	// StorageDir is the directory on a collector's host its disk queue is
 	// kept in.
 	StorageDir string
@@ -74,6 +135,21 @@ type BackendConfig struct {
 	// sent with. Both empty sends none; one without the other is an error.
 	QueryUsername string
 	QueryPassword string
+	// InsertMetricsURLs are the /metrics addresses of a VictoriaMetrics
+	// cluster's vminserts, given as a comma-separated list, which the health
+	// check reads for the vmstorage nodes each reaches. Empty leaves the
+	// storage nodes out. Thanos lists its stores through the query address.
+	InsertMetricsURLs []string
+	// Gateways are the vmauth configuration files of the gateways in front of
+	// the storage, which the health check reads for the components behind
+	// them. Given as "<base>|<base>=<file>,...": each file with the
+	// addresses ("http://host:8427") the gateway is reached at among the
+	// write and query addresses.
+	Gateways []GatewayFile
+	// ExtraComponentURLs are components the health check cannot find on its
+	// own (a Thanos Compactor, the object storage), by their HTTP address,
+	// given as a comma-separated list. Each is checked and shown.
+	ExtraComponentURLs []string
 	// QueryBearerToken is sent as "Authorization: Bearer" with every query,
 	// such as the read token of a proxy in front of the query API. It cannot
 	// be set together with the basic auth account.
@@ -173,6 +249,18 @@ func Load() (*Config, error) {
 	v.SetDefault("backend.write_bearer", false)
 	v.SetDefault("backend.write_tls_insecure_skip_verify", false)
 	v.SetDefault("collector.storage_dir", "/var/lib/aio11y-otelcol/queue")
+	v.SetDefault("health.interval", 30*time.Second)
+	v.SetDefault("health.stale_after", 90*time.Second)
+	v.SetDefault("health.node_interval", 5*time.Second)
+	v.SetDefault("health.ingest_window", 60*time.Second)
+	v.SetDefault("health.drop_ratio", 0.2)
+	v.SetDefault("health.forget_after", 24*time.Hour)
+	v.SetDefault("health.recovery_window", 30*time.Second)
+	v.SetDefault("deploy.semaphore_username", "admin")
+	v.SetDefault("deploy.semaphore_project", "aio11y")
+	v.SetDefault("deploy.playbook_dir", "/ansible")
+	v.SetDefault("deploy.timeout", 30*time.Minute)
+	v.SetDefault("deploy.binary_dir", "/usr/share/aio11y/otelcol")
 
 	// Every key is bound on its own rather than through AutomaticEnv: with it,
 	// an AIO11Y_BACKEND left set would shadow every backend.* key as their
@@ -213,6 +301,28 @@ func Load() (*Config, error) {
 		"backend.write_bearer",
 		"backend.write_tls_ca_file",
 		"backend.write_tls_insecure_skip_verify",
+		"backend.insert_metrics_url",
+		"collector.self_report_port",
+		"health.interval",
+		"health.stale_after",
+		"health.node_interval",
+		"health.ingest_window",
+		"health.drop_ratio",
+		"health.forget_after",
+		"health.recovery_window",
+		"backend.gateway_config",
+		"backend.extra_component_url",
+		"deploy.semaphore_url",
+		"deploy.semaphore_token",
+		"deploy.semaphore_username",
+		"deploy.semaphore_password",
+		"deploy.semaphore_project",
+		"deploy.playbook_dir",
+		"deploy.timeout",
+		"deploy.public_url",
+		"deploy.binary_dir",
+		"deploy.write_password",
+		"deploy.write_token",
 		"collector.telemetry_port",
 		"collector.storage_dir",
 	} {
@@ -260,8 +370,31 @@ func Load() (*Config, error) {
 			WriteTimeout:   v.GetDuration("db.write_timeout"),
 		},
 		Collector: CollectorConfig{
-			TelemetryPort: v.GetInt("collector.telemetry_port"),
-			StorageDir:    v.GetString("collector.storage_dir"),
+			TelemetryPort:  v.GetInt("collector.telemetry_port"),
+			SelfReportPort: v.GetInt("collector.self_report_port"),
+			StorageDir:     v.GetString("collector.storage_dir"),
+		},
+		Deploy: DeployConfig{
+			SemaphoreURL:      strings.TrimRight(strings.TrimSpace(v.GetString("deploy.semaphore_url")), "/"),
+			SemaphoreToken:    v.GetString("deploy.semaphore_token"),
+			SemaphoreUsername: v.GetString("deploy.semaphore_username"),
+			SemaphorePassword: v.GetString("deploy.semaphore_password"),
+			SemaphoreProject:  v.GetString("deploy.semaphore_project"),
+			PlaybookDir:       v.GetString("deploy.playbook_dir"),
+			Timeout:           v.GetDuration("deploy.timeout"),
+			PublicURL:         strings.TrimRight(strings.TrimSpace(v.GetString("deploy.public_url")), "/"),
+			BinaryDir:         v.GetString("deploy.binary_dir"),
+			WritePassword:     v.GetString("deploy.write_password"),
+			WriteToken:        v.GetString("deploy.write_token"),
+		},
+		Health: HealthConfig{
+			Interval:       v.GetDuration("health.interval"),
+			NodeInterval:   v.GetDuration("health.node_interval"),
+			StaleAfter:     v.GetDuration("health.stale_after"),
+			IngestWindow:   v.GetDuration("health.ingest_window"),
+			DropRatio:      v.GetFloat64("health.drop_ratio"),
+			ForgetAfter:    v.GetDuration("health.forget_after"),
+			RecoveryWindow: v.GetDuration("health.recovery_window"),
 		},
 		Backend: BackendConfig{
 			Provider:        strings.ToLower(strings.TrimSpace(v.GetString("backend.provider"))),
@@ -270,14 +403,17 @@ func Load() (*Config, error) {
 			WriteMode:       strings.ToLower(strings.TrimSpace(v.GetString("backend.write_mode"))),
 			LogsWriteURLs:   splitURLs(v.GetString("backend.logs_write_url")),
 			TracesWriteURLs: splitURLs(v.GetString("backend.traces_write_url")),
-			Timeout:         timeout,
-			ConnectTimeout:  connectTimeout,
-			MaxConcurrent:   maxConcurrent,
-			MaxIDs:          maxIDs,
-			PartialResponse: v.GetBool("backend.partial_response"),
-			QueryUsername:   v.GetString("backend.query_username"),
-			QueryPassword:   v.GetString("backend.query_password"),
-			WriteUsername:   v.GetString("backend.write_username"),
+
+			InsertMetricsURLs:  splitURLs(v.GetString("backend.insert_metrics_url")),
+			ExtraComponentURLs: splitURLs(v.GetString("backend.extra_component_url")),
+			Timeout:            timeout,
+			ConnectTimeout:     connectTimeout,
+			MaxConcurrent:      maxConcurrent,
+			MaxIDs:             maxIDs,
+			PartialResponse:    v.GetBool("backend.partial_response"),
+			QueryUsername:      v.GetString("backend.query_username"),
+			QueryPassword:      v.GetString("backend.query_password"),
+			WriteUsername:      v.GetString("backend.write_username"),
 
 			QueryBearerToken:           v.GetString("backend.query_bearer_token"),
 			QueryTLSCAFile:             strings.TrimSpace(v.GetString("backend.query_tls_ca_file")),
@@ -290,6 +426,27 @@ func Load() (*Config, error) {
 	}
 	if cfg.Backend.Provider != BackendThanos && cfg.Backend.Provider != BackendVictoria {
 		return nil, fmt.Errorf("%s_BACKEND_PROVIDER must be %q or %q, got %q", envPrefix, BackendThanos, BackendVictoria, cfg.Backend.Provider)
+	}
+	h := cfg.Health
+	if h.Interval <= 0 || h.NodeInterval <= 0 || h.StaleAfter <= 0 || h.IngestWindow <= 0 || h.ForgetAfter <= 0 || h.RecoveryWindow <= 0 {
+		return nil, fmt.Errorf("%s_HEALTH_INTERVAL, _NODE_INTERVAL, _STALE_AFTER, _INGEST_WINDOW, _FORGET_AFTER and _RECOVERY_WINDOW must be positive", envPrefix)
+	}
+	if h.DropRatio <= 0 || h.DropRatio >= 1 {
+		return nil, fmt.Errorf("%s_HEALTH_DROP_RATIO must be between 0 and 1, got %v", envPrefix, h.DropRatio)
+	}
+	if d := cfg.Deploy; d.SemaphoreURL != "" {
+		if d.PublicURL == "" {
+			return nil, fmt.Errorf("%s_DEPLOY_PUBLIC_URL is required with _DEPLOY_SEMAPHORE_URL: VMs reach ai-o11y there", envPrefix)
+		}
+		if d.SemaphoreToken == "" && d.SemaphorePassword == "" {
+			return nil, fmt.Errorf("%s_DEPLOY_SEMAPHORE_TOKEN or _DEPLOY_SEMAPHORE_PASSWORD is required with _DEPLOY_SEMAPHORE_URL", envPrefix)
+		}
+		if d.Timeout <= 0 {
+			return nil, fmt.Errorf("%s_DEPLOY_TIMEOUT must be positive", envPrefix)
+		}
+	}
+	if cfg.Backend.Gateways, err = gatewayFiles(v.GetString("backend.gateway_config")); err != nil {
+		return nil, fmt.Errorf("%s_BACKEND_GATEWAY_CONFIG: %w", envPrefix, err)
 	}
 	if cfg.Backend.WriteMode != WriteFailover && cfg.Backend.WriteMode != WriteAll {
 		return nil, fmt.Errorf("%s_BACKEND_WRITE_MODE must be %q or %q, got %q", envPrefix, WriteFailover, WriteAll, cfg.Backend.WriteMode)
@@ -317,6 +474,34 @@ func Load() (*Config, error) {
 
 // splitURLs reads a comma-separated list of addresses, dropping empty entries
 // and trailing slashes.
+// gatewayFiles reads "<base>|<base>=<file>,...".
+func gatewayFiles(s string) ([]GatewayFile, error) {
+	var out []GatewayFile
+	for _, entry := range strings.Split(s, ",") {
+		entry = strings.TrimSpace(entry)
+		if entry == "" {
+			continue
+		}
+		bases, file, ok := strings.Cut(entry, "=")
+		file = strings.TrimSpace(file)
+		if !ok || file == "" {
+			return nil, fmt.Errorf("%q is not <base>|<base>=<file>", entry)
+		}
+		var gf GatewayFile
+		for _, b := range strings.Split(bases, "|") {
+			if b = strings.TrimRight(strings.TrimSpace(b), "/"); b != "" {
+				gf.Bases = append(gf.Bases, b)
+			}
+		}
+		if len(gf.Bases) == 0 {
+			return nil, fmt.Errorf("%q names no address", entry)
+		}
+		gf.File = file
+		out = append(out, gf)
+	}
+	return out, nil
+}
+
 func splitURLs(s string) []string {
 	var out []string
 	for _, u := range strings.Split(s, ",") {

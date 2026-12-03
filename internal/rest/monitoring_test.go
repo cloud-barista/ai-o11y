@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -17,16 +16,34 @@ import (
 	"github.com/cloud-barista/ai-o11y/internal/model"
 	"github.com/cloud-barista/ai-o11y/internal/monitoring"
 	"github.com/cloud-barista/ai-o11y/internal/monitoring/backend/promapi"
+	"github.com/cloud-barista/ai-o11y/internal/monitoring/backend/promql"
 	"github.com/cloud-barista/ai-o11y/internal/monitoring/catalog"
 	"github.com/cloud-barista/ai-o11y/internal/monitoring/collector"
 	"github.com/cloud-barista/ai-o11y/internal/monitoring/mapping"
-	"github.com/cloud-barista/ai-o11y/internal/monitoring/query"
 )
 
 type memStore struct{ targets map[string]monitoring.Target }
 
 func (m *memStore) Save(_ context.Context, t monitoring.Target) error {
 	m.targets[t.EntityID] = t
+	return nil
+}
+
+func (m *memStore) SetLabels(_ context.Context, key string, set map[string]string, remove []string) error {
+	t, ok := m.targets[key]
+	if !ok {
+		return monitoring.ErrTargetNotFound
+	}
+	if t.Extra == nil {
+		t.Extra = map[string]string{}
+	}
+	for k, v := range set {
+		t.Extra["label."+k] = v
+	}
+	for _, k := range remove {
+		delete(t.Extra, "label."+k)
+	}
+	m.targets[key] = t
 	return nil
 }
 
@@ -75,25 +92,50 @@ func (f fakeSyncer) Sync(context.Context) (mapping.SyncResult, error) {
 	return mapping.SyncResult{Updated: []string{"k1"}, Kept: map[string]string{}}, f.err
 }
 
+// fakeBackend answers with the real Prometheus-family bindings for what is
+// supported and who provides it, and with canned results for queries.
 type fakeBackend struct {
-	got    monitoring.QuerySpec
-	err    error
-	series []monitoring.Series
+	bindings *promql.Bindings
+	got      monitoring.QueryRequest
+	err      error
+	result   monitoring.Result
+	subs     []string
+}
+
+func newFakeBackend(t *testing.T) *fakeBackend {
+	t.Helper()
+	cat, err := catalog.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := promql.LoadBindings(cat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &fakeBackend{bindings: b}
 }
 
 func (f *fakeBackend) WriteEndpoints() []monitoring.Endpoint {
 	return []monitoring.Endpoint{{URL: "http://prometheus:9090/api/v1/otlp/v1/metrics", Protocol: "otlp_http"}}
 }
-func (f *fakeBackend) Query(_ context.Context, q monitoring.QuerySpec) ([]monitoring.Series, error) {
+func (f *fakeBackend) Query(_ context.Context, q monitoring.QueryRequest) (monitoring.Result, error) {
 	f.got = q
-	return f.series, f.err
+	return f.result, f.err
 }
-func (f *fakeBackend) Series(context.Context, string) ([]map[string]string, error) { return nil, nil }
-func (f *fakeBackend) Capabilities() monitoring.BackendCaps                        { return nil }
+func (f *fakeBackend) Support(field string) (bool, string) { return f.bindings.Support(field) }
+func (f *fakeBackend) Providers(field string) []string     { return f.bindings.Providers(field) }
+func (f *fakeBackend) SubTargets(context.Context, monitoring.Target, string) ([]string, error) {
+	return f.subs, f.err
+}
+func (f *fakeBackend) Capabilities() monitoring.BackendCaps { return nil }
+func (f *fakeBackend) Health(context.Context) (monitoring.BackendHealth, error) {
+	return monitoring.BackendHealth{}, nil
+}
+func (f *fakeBackend) Deliveries(context.Context) ([]monitoring.Delivery, error) { return nil, nil }
 
 func newTestServer(t *testing.T, deps Deps) *Server {
 	t.Helper()
-	cat, err := catalog.New(catalog.Builtin())
+	cat, err := catalog.Load()
 	if err != nil {
 		t.Fatalf("catalog: %v", err)
 	}
@@ -221,7 +263,7 @@ func TestSync(t *testing.T) {
 }
 
 func TestMetrics(t *testing.T) {
-	code, body := call(t, newTestServer(t, Deps{}), http.MethodGet, "/metrics", "")
+	code, body := call(t, newTestServer(t, Deps{Backend: newFakeBackend(t)}), http.MethodGet, "/metrics", "")
 	var list model.MetricListResp
 	if code != http.StatusOK || json.Unmarshal([]byte(body), &list) != nil {
 		t.Fatalf("metrics = %d", code)
@@ -230,20 +272,20 @@ func TestMetrics(t *testing.T) {
 	for _, m := range list.Metrics {
 		byName[m.Name] = m
 	}
-	if m := byName["system.cpu.utilization"]; !m.Supported || m.Schema != "" || m.Attribute == nil || m.Attribute.Name != "cpu.mode" {
-		t.Errorf("cpu utilization = %+v, want a supported common field split by cpu.mode", m)
+	if m := byName["memory.used"]; !m.Supported || m.Unit != "By" || m.Target != "vm" || m.Source == "" {
+		t.Errorf("memory.used = %+v, want a supported field per VM with its source", m)
 	}
-	if m := byName["system.cpu.load_average.1m"]; m.Schema != "hostmetrics" {
-		t.Errorf("load average = %+v, want hostmetrics' own field", m)
-	}
-	if m := byName["system.paging.operations"]; m.Supported || m.Gap == "" {
+	if m := byName["paging.operations"]; m.Supported || m.Reason == "" {
 		t.Errorf("paging operations = %+v, want unsupported with a reason", m)
 	}
-	if m := byName["system.process.count"]; !m.ZeroFill {
+	if m := byName["process.count"]; !m.ZeroFill {
 		t.Errorf("process count = %+v, want zeroFill", m)
 	}
-	if m := byName["system.disk.io"]; m.Dimension != "system.device.name" {
-		t.Errorf("disk io dimension = %q, want the OpenTelemetry name", m.Dimension)
+	if m := byName["disk.io.read"]; m.Target != "disk" {
+		t.Errorf("disk.io.read target = %q, want disk", m.Target)
+	}
+	if len(list.Views) == 0 {
+		t.Error("no views listed")
 	}
 }
 
@@ -254,7 +296,7 @@ func TestTargetMetrics(t *testing.T) {
 	store.targets["k2"] = windows
 	unknown := monitoring.Target{EntityID: "k3", Kind: "vm"}
 	store.targets["k3"] = unknown
-	s := newTestServer(t, Deps{Targets: store})
+	s := newTestServer(t, Deps{Targets: store, Backend: newFakeBackend(t)})
 
 	status := func(id string) map[string]model.TargetMetricInfo {
 		t.Helper()
@@ -270,31 +312,31 @@ func TestTargetMetrics(t *testing.T) {
 		return out
 	}
 	linux := status("k1")
-	if !linux["system.cpu.utilization"].Supported || !linux["system.cpu.load_average.1m"].Supported {
-		t.Errorf("linux vm: %+v / %+v", linux["system.cpu.utilization"], linux["system.cpu.load_average.1m"])
+	if !linux["cpu.utilization"].Supported || !linux["system.load_average.1m"].Supported {
+		t.Errorf("linux vm: %+v / %+v", linux["cpu.utilization"], linux["system.load_average.1m"])
 	}
-	if m := linux["system.paging.operations"]; m.Supported || m.Reason == "" {
-		t.Errorf("paging operations on linux = %+v, want unsupported with the gap", m)
+	if m := linux["paging.operations"]; m.Supported || m.Reason == "" {
+		t.Errorf("paging operations on linux = %+v, want unsupported with the reason", m)
 	}
 	win := status("k2")
-	if m := win["system.cpu.load_average.1m"]; m.Supported || m.Reason != "Needs linux" {
+	if m := win["system.load_average.1m"]; m.Supported || m.Reason != "Needs linux" {
 		t.Errorf("load average on windows = %+v", m)
 	}
-	if !win["system.cpu.utilization"].Supported {
+	if !win["cpu.utilization"].Supported {
 		t.Error("cpu utilization on windows is unsupported")
 	}
-	if m := status("k3")["system.process.count"]; m.Supported || !strings.Contains(m.Reason, "unknown") {
+	if m := status("k3")["process.count"]; m.Supported || !strings.Contains(m.Reason, "unknown") {
 		t.Errorf("process count with unknown OS = %+v", m)
 	}
 	gpuUnknown := monitoring.Target{EntityID: "k4", Kind: "vm", OS: "linux", GPUCount: 1}
 	store.targets["k4"] = gpuUnknown
-	if m := status("k4")["hw.gpu.utilization"]; m.Supported || !strings.Contains(m.Reason, "NVIDIA") {
+	if m := status("k4")["gpu.utilization"]; m.Supported || !strings.Contains(m.Reason, "NVIDIA") {
 		t.Errorf("gpu with no model = %+v, want unsupported naming the vendor", m)
 	}
 	gpu := gpuUnknown
 	gpu.EntityID, gpu.GPUModel = "k5", "NVIDIA T4"
 	store.targets["k5"] = gpu
-	if m := status("k5")["hw.gpu.utilization"]; !m.Supported {
+	if m := status("k5")["gpu.utilization"]; !m.Supported {
 		t.Errorf("nvidia gpu = %+v", m)
 	}
 	// CB-Tumblebug names the model of Azure Standard_NV4ads_V710_v5 but not
@@ -302,16 +344,16 @@ func TestTargetMetrics(t *testing.T) {
 	amd := monitoring.Target{EntityID: "k6", Kind: "vm", OS: "linux", GPUModel: "AMD RADEON PRO V710"}
 	store.targets["k6"] = amd
 	amdStatus := status("k6")
-	if m := amdStatus["temperature.edge"]; !m.Supported {
+	if m := amdStatus["amd.temperature.edge"]; !m.Supported {
 		t.Errorf("amd gpu with no count, amd-smi field = %+v, want supported", m)
 	}
-	if m := amdStatus["hw.gpu.utilization"]; !m.Supported {
+	if m := amdStatus["gpu.utilization"]; !m.Supported {
 		t.Errorf("amd gpu with no count, common gpu field = %+v, want supported", m)
 	}
-	if m := amdStatus["temperature.gpu"]; m.Supported || m.Reason != "The collector for the target's GPU does not provide it" {
+	if m := amdStatus["nvidia.temperature.gpu"]; m.Supported || m.Reason != "The collector for the target's GPU does not provide it" {
 		t.Errorf("amd gpu with no count, nvidia-only field = %+v", m)
 	}
-	if m := status("k1")["hw.gpu.utilization"]; m.Supported || m.Reason != "No collector running on this target provides it" {
+	if m := status("k1")["gpu.utilization"]; m.Supported || m.Reason != "No collector running on this target provides it" {
 		t.Errorf("gpu field on a vm without a gpu = %+v", m)
 	}
 	if code, _ := call(t, s, http.MethodGet, "/targets/nope/metrics", ""); code != http.StatusNotFound {
@@ -319,82 +361,92 @@ func TestTargetMetrics(t *testing.T) {
 	}
 }
 
-func TestQuery(t *testing.T) {
-	at := time.Date(2026, 11, 6, 0, 0, 0, 0, time.UTC)
-	backend := &fakeBackend{series: []monitoring.Series{
-		{Labels: map[string]string{"entity_id": "k1"}, Points: []monitoring.Point{{T: at, V: 0.5}, {T: at.Add(time.Minute), V: math.NaN()}}},
-	}}
+func TestGetMetric(t *testing.T) {
+	backend := newFakeBackend(t)
+	v := 0.5
+	backend.result = monitoring.Result{Field: "cpu.utilization", Unit: "1", Shape: monitoring.ShapeRange, Supported: true,
+		Timestamps: []int64{1762387200}, Series: []monitoring.ResultSeries{{Target: map[string]string{"vm": "k1"}, Values: []*float64{&v}}}}
 	s := newTestServer(t, Deps{Targets: fleet(), Backend: backend})
 
-	code, body := call(t, s, http.MethodPost, "/query", `{"metric":"system.cpu.utilization","selector":{"nsId":"ns01"},
-		"step":"1m","start":"2026-11-06T00:00:00Z","end":"2026-11-06T01:00:00Z","windowFn":"max","windowRange":"5m",
-		"topK":{"n":3,"desc":true},"fillZero":true}`)
+	code, body := call(t, s, http.MethodGet, "/metrics/cpu.utilization?view=top&n=3&select.nsId=ns01&from=2026-11-06T00:00:00Z&to=2026-11-06T01:00:00Z&step=1m", "")
 	if code != http.StatusOK {
 		t.Fatalf("query = %d %s", code, body)
 	}
 	q := backend.got
-	if len(q.Targets) != 1 || q.Targets[0].EntityID != "k1" || q.Step != time.Minute || q.Window.Range != 5*time.Minute ||
-		q.Window.Fn != monitoring.AggMax || q.TopK == nil || q.TopK.N != 3 || !q.FillZero {
-		t.Errorf("spec sent = %+v", q)
+	if len(q.Targets) != 1 || q.Targets[0].EntityID != "k1" || q.Step != time.Minute || q.TopK == nil || q.TopK.N != 3 || !q.TopK.Desc {
+		t.Errorf("request sent = %+v", q)
 	}
-	want := `{"series":[{"labels":{"entity_id":"k1"},"points":[{"t":"2026-11-06T00:00:00Z","v":0.5},{"t":"2026-11-06T00:01:00Z","v":null}]}],` +
-		`"targets":{"k1":{"id":"k1","kind":"vm","name":"web-1","provider":"","region":"","os":"linux","gpuCount":0,"gpuModel":"","attributes":{"infraId":"i1","nodeId":"n1","nsId":"ns01"}}}}` + "\n"
+	want := `{"metric":"cpu.utilization","unit":"1","shape":"range","supported":true,"partial":false,"timestamps":[1762387200],"series":[{"target":{"vm":"k1"},"values":[0.5]}]}` + "\n"
 	if body != want {
 		t.Errorf("body =\n%s\nwant\n%s", body, want)
 	}
 
-	if code, _ = call(t, s, http.MethodPost, "/query", `{"metric":"system.cpu.utilization","targetIds":["k2"]}`); code != http.StatusOK ||
-		backend.got.Targets[0].EntityID != "k2" {
-		t.Errorf("query by id = %d", code)
+	if code, _ = call(t, s, http.MethodGet, "/metrics/disk.io.read?targetId=k1&targetId=k2&view=vm-sum", ""); code != http.StatusOK ||
+		len(backend.got.Targets) != 2 || backend.got.Within == nil || backend.got.Within.Kind != "disk" || backend.got.Within.Fn != monitoring.AggSum {
+		t.Errorf("vm-sum view = %d, sent %+v", code, backend.got)
 	}
-	backend.series = []monitoring.Series{{Labels: map[string]string{"entity_id": "k1", "cpu.mode": "user"},
-		Points: []monitoring.Point{{T: at, V: 0.25}}}}
-	code, body = call(t, s, http.MethodPost, "/query", `{"metric":"system.cpu.utilization","targetIds":["k1"],"splitBy":["cpu.mode"],"where":{"cpu.mode":"user"}}`)
-	if code != http.StatusOK || !strings.Contains(body, `"cpu.mode":"user"`) || strings.Contains(body, "cpu_mode") {
-		t.Errorf("split query = %d %s, want the attribute by its OpenTelemetry name", code, body)
+	if code, _ = call(t, s, http.MethodGet, "/metrics/disk.io.read?targetId=k1&disk=sda", ""); code != http.StatusOK || backend.got.Sub["disk"] != "sda" {
+		t.Errorf("sub-target pick = %d, sent %+v", code, backend.got)
 	}
-	if q := backend.got; q.Where["cpu.mode"] != "user" || len(q.SplitBy) != 1 {
-		t.Errorf("split spec sent = %+v", q)
+	if code, _ = call(t, s, http.MethodGet, "/metrics/paging.used?targetId=k1", ""); code != http.StatusOK || !backend.got.FillZero {
+		t.Errorf("zero-fill field = %d, sent %+v, want FillZero", code, backend.got)
 	}
-	code, _ = call(t, s, http.MethodPost, "/query", `{"metric":"system.cpu.load_average.1m","schema":"hostmetrics","targetIds":["k1"]}`)
-	if code != http.StatusOK || backend.got.Metric != "hostmetrics:system.cpu.load_average.1m" {
-		t.Errorf("own field query = %d, metric sent %q", code, backend.got.Metric)
+	code, body = call(t, s, http.MethodGet, "/metrics/paging.operations?targetId=k1", "")
+	if code != http.StatusUnprocessableEntity || !strings.Contains(body, `"supported":false`) || !strings.Contains(body, "reason") {
+		t.Errorf("unsupported field = %d %s, want 422 with the reason", code, body)
 	}
 	for name, tc := range map[string]struct {
-		body string
+		path string
 		want int
 	}{
-		"unknown metric":           {`{"metric":"nope","targetIds":["k1"]}`, http.StatusNotFound},
-		"unsupported":              {`{"metric":"system.paging.operations","targetIds":["k1"]}`, http.StatusUnprocessableEntity},
-		"unknown target":           {`{"metric":"system.cpu.utilization","targetIds":["zz"]}`, http.StatusNotFound},
-		"no targets named":         {`{"metric":"system.cpu.utilization"}`, http.StatusBadRequest},
-		"bad step":                 {`{"metric":"system.cpu.utilization","targetIds":["k1"],"step":"x"}`, http.StatusBadRequest},
-		"graph no range":           {`{"metric":"system.cpu.utilization","targetIds":["k1"],"step":"1m"}`, http.StatusBadRequest},
-		"own field without schema": {`{"metric":"system.cpu.load_average.1m","targetIds":["k1"]}`, http.StatusNotFound},
-		"other attribute":          {`{"metric":"system.cpu.utilization","targetIds":["k1"],"splitBy":["system.memory.state"]}`, http.StatusBadRequest},
-		"no attribute":             {`{"metric":"system.uptime","targetIds":["k1"],"where":{"cpu.mode":"user"}}`, http.StatusBadRequest},
-		"unknown value":            {`{"metric":"system.cpu.utilization","targetIds":["k1"],"where":{"cpu.mode":"$sel"}}`, http.StatusBadRequest},
+		"unknown metric":   {"/metrics/nope?targetId=k1", http.StatusNotFound},
+		"unknown target":   {"/metrics/cpu.utilization?targetId=zz", http.StatusNotFound},
+		"no targets named": {"/metrics/cpu.utilization", http.StatusBadRequest},
+		"unknown view":     {"/metrics/cpu.utilization?targetId=k1&view=median", http.StatusBadRequest},
+		"sub view on a vm": {"/metrics/cpu.utilization?targetId=k1&view=vm-sum", http.StatusBadRequest},
+		"wrong sub kind":   {"/metrics/cpu.utilization?targetId=k1&disk=sda", http.StatusBadRequest},
+		"bad step":         {"/metrics/cpu.utilization?targetId=k1&step=x", http.StatusBadRequest},
+		"graph no range":   {"/metrics/cpu.utilization?targetId=k1&step=1m", http.StatusBadRequest},
+		"bad n":            {"/metrics/cpu.utilization?targetId=k1&view=top&n=0", http.StatusBadRequest},
+		"bad time":         {"/metrics/cpu.utilization?targetId=k1&to=yesterday", http.StatusBadRequest},
 	} {
-		if code, body := call(t, s, http.MethodPost, "/query", tc.body); code != tc.want {
+		if code, body := call(t, s, http.MethodGet, tc.path, ""); code != tc.want {
 			t.Errorf("%s: %d %s, want %d", name, code, body, tc.want)
 		}
 	}
 
 	backend.err = &promapi.APIError{StatusCode: 422, Type: "execution", Message: "store down"}
-	if code, _ := call(t, s, http.MethodPost, "/query", `{"metric":"system.cpu.utilization","targetIds":["k1"]}`); code != http.StatusBadGateway {
+	if code, _ := call(t, s, http.MethodGet, "/metrics/cpu.utilization?targetId=k1", ""); code != http.StatusBadGateway {
 		t.Errorf("backend failure = %d, want 502", code)
 	}
-	backend.err = fmt.Errorf("%w: window needs both a function and a positive range", query.ErrInvalidQuery)
-	code, body = call(t, s, http.MethodPost, "/query", `{"metric":"system.cpu.utilization","targetIds":["k1"]}`)
+	backend.err = fmt.Errorf("%w: window needs both a function and a positive range", promql.ErrInvalidQuery)
+	code, body = call(t, s, http.MethodGet, "/metrics/cpu.utilization?targetId=k1", "")
 	if code != http.StatusBadRequest || strings.Contains(body, "window needs") {
 		t.Errorf("unbuildable query = %d %s, want 400 without the internal reason", code, body)
 	}
 	backend.err = &promapi.APIError{StatusCode: 400, Type: "bad_data", Message: "exceeded maximum resolution of 11,000 points"}
-	if code, _ := call(t, s, http.MethodPost, "/query", `{"metric":"system.cpu.utilization","targetIds":["k1"]}`); code != http.StatusBadRequest {
+	if code, _ := call(t, s, http.MethodGet, "/metrics/cpu.utilization?targetId=k1", ""); code != http.StatusBadRequest {
 		t.Errorf("backend refusing the query = %d, want 400", code)
 	}
 	backend.err = errors.New("decode failed")
-	if code, _ := call(t, s, http.MethodPost, "/query", `{"metric":"system.cpu.utilization","targetIds":["k1"]}`); code != http.StatusBadGateway {
+	if code, _ := call(t, s, http.MethodGet, "/metrics/cpu.utilization?targetId=k1", ""); code != http.StatusBadGateway {
 		t.Errorf("other backend failure = %d, want 502", code)
+	}
+}
+
+func TestSubTargets(t *testing.T) {
+	backend := newFakeBackend(t)
+	backend.subs = []string{"nvme0n1", "sda"}
+	s := newTestServer(t, Deps{Targets: fleet(), Backend: backend})
+	code, body := call(t, s, http.MethodGet, "/targets/k1/subtargets?kind=disk", "")
+	if code != http.StatusOK || body != `{"targetId":"k1","kind":"disk","values":["nvme0n1","sda"]}`+"\n" {
+		t.Errorf("sub-targets = %d %s", code, body)
+	}
+	if code, _ := call(t, s, http.MethodGet, "/targets/k1/subtargets", ""); code != http.StatusBadRequest {
+		t.Errorf("no kind = %d, want 400", code)
+	}
+	backend.err = fmt.Errorf("%w: no sub-target kind", promql.ErrInvalidQuery)
+	if code, _ := call(t, s, http.MethodGet, "/targets/k1/subtargets?kind=core", ""); code != http.StatusBadRequest {
+		t.Errorf("unknown kind = %d, want 400", code)
 	}
 }

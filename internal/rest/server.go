@@ -32,7 +32,7 @@ func NewServer(cfg *config.Config, deps Deps) *Server {
 	e.HidePort = true
 	e.Use(middleware.Recover())
 	e.Use(middleware.RequestID())
-	e.Use(RequireBearer(cfg.Auth.Token))
+	e.Use(RequireBearer(cfg.Auth.Token, deps.RunTokens))
 
 	g := e.Group(BasePath)
 	g.GET("/readyz", RestGetReadyz)
@@ -46,8 +46,20 @@ func NewServer(cfg *config.Config, deps Deps) *Server {
 	g.DELETE("/targets/:targetId", h.RestDeleteTarget)
 	g.GET("/targets/:targetId/collectorConfig", h.RestGetTargetCollectorConfig)
 	g.GET("/targets/:targetId/metrics", h.RestGetTargetMetrics)
+	g.GET("/targets/:targetId/subtargets", h.RestGetTargetSubTargets)
 	g.GET("/metrics", h.RestGetAllMetrics)
-	g.POST("/query", h.RestPostQuery)
+	g.GET("/metrics/:field", h.RestGetMetric)
+	g.GET("/health", h.RestGetHealth)
+	g.GET("/topology", h.RestGetTopology)
+	g.GET("/ui/topology", RestGetTopologyPage)
+	g.PATCH("/targets/:targetId/labels", h.RestPatchTargetLabels)
+	g.POST("/targets/:targetId/agent", h.RestPostTargetAgent)
+	g.POST("/targets/:targetId/agent/config", h.RestPostTargetAgentConfig)
+	g.DELETE("/targets/:targetId/agent", h.RestDeleteTargetAgent)
+	g.GET("/targets/:targetId/jobs", h.RestGetTargetJobs)
+	g.GET("/jobs/:jobId", h.RestGetJob)
+	g.GET("/agent/secrets", h.RestGetAgentSecrets)
+	g.GET("/agent/binary/:platform", h.RestGetAgentBinary)
 
 	return &Server{echo: e, port: cfg.Server.Port}
 }

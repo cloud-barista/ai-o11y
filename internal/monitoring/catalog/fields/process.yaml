@@ -1,0 +1,72 @@
+# yaml-language-server: $schema=./fields.schema.json
+# process fields. Format and allowed values: fields.schema.json; see README.md.
+- name: process.count
+  area: process
+  unit: "{process}"
+  kind: gauge
+  zero_fill: true
+  requires: [os:linux]
+  description: "Processes, all states together."
+  source: "hostmetrics system.processes.count, all statuses"
+- name: process.count.running
+  area: process
+  unit: "{process}"
+  kind: gauge
+  zero_fill: true
+  requires: [os:linux]
+  description: "Processes in the running state."
+  source: "hostmetrics system.processes.count status=running"
+- name: process.count.sleeping
+  area: process
+  unit: "{process}"
+  kind: gauge
+  zero_fill: true
+  requires: [os:linux]
+  description: "Processes in the sleeping state."
+  source: "hostmetrics system.processes.count status=sleeping"
+- name: process.count.stopped
+  area: process
+  unit: "{process}"
+  kind: gauge
+  zero_fill: true
+  requires: [os:linux]
+  description: "Processes in the stopped state."
+  source: "hostmetrics system.processes.count status=stopped"
+- name: process.count.defunct
+  area: process
+  unit: "{process}"
+  kind: gauge
+  zero_fill: true
+  requires: [os:linux]
+  description: "Processes in the defunct state."
+  source: "hostmetrics system.processes.count status=zombies"
+- name: process.count.blocked
+  area: process
+  unit: "{process}"
+  kind: gauge
+  zero_fill: true
+  requires: [os:linux]
+  description: "Processes in the blocked state."
+  source: "hostmetrics system.processes.count status=blocked"
+- name: process.count.idle
+  area: process
+  unit: "{process}"
+  kind: gauge
+  zero_fill: true
+  requires: [os:linux]
+  description: "Processes in the idle state."
+  source: "hostmetrics system.processes.count status=idle"
+- name: process.cpu.utilization
+  area: process
+  unit: "1"
+  kind: gauge
+  target: process
+  description: "Share of the time of all CPUs the processes of one name used since the previous collection. Only the processes using the most CPU or memory are collected."
+  source: "hostmetrics process.cpu.utilization, summed by process.executable.name"
+- name: process.memory.utilization
+  area: process
+  unit: "1"
+  kind: gauge
+  target: process
+  description: "Share of the physical memory the processes of one name hold resident. Only the processes using the most CPU or memory are collected."
+  source: "hostmetrics process.memory.utilization (a percentage) / 100, summed by process.executable.name"

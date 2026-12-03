@@ -38,9 +38,11 @@ own environment; ai-o11y never holds it.
   names ai-o11y's metric catalog queries, with
   `-opentelemetry.usePrometheusNaming`. With a vmstorage down it writes the
   copies to the others; with two down, one copy of each sample.
-- **vmselect** answers in full while one vmstorage is down. With two down it
-  fails the query (`-search.denyPartialResponse`) rather than answer from what
-  is left.
+- **vmselect** answers in full while one vmstorage is down. With two down a
+  query from ai-o11y fails rather than answering from what is left: ai-o11y
+  sends `deny_partial_response=1` with every query unless
+  `AIO11Y_BACKEND_PARTIAL_RESPONSE` is on, so the server flag
+  `-search.denyPartialResponse` is not needed.
 
 ## On one host: [single/](single/)
 
