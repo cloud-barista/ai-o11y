@@ -102,6 +102,14 @@ All routes are under `/aio11y` and, when `AIO11Y_AUTH_TOKEN` is set, need
   target only and ends with the run (45 minutes at most). One job runs per
   target at a time. `AIO11Y_DEPLOY_WRITE_PASSWORD` / `_WRITE_TOKEN` are handed
   to the collector when the backend needs them.
+  Run tokens are held in memory, so a job does not survive a restart of
+  ai-o11y, and several ai-o11y instances cannot share jobs. On a stop, a
+  running job stops its Semaphore task, deletes the key and inventory it
+  registered and ends `interrupted`. After a crash, the next start asks
+  Semaphore how each job left running ended: one whose task ended on its own
+  gets that outcome, one still running is stopped and ends `interrupted`, and
+  the key and inventory are deleted either way (retried while Semaphore does
+  not answer, for about five minutes).
 
 - **Health check**: the storage's components are checked every
   `AIO11Y_HEALTH_NODE_INTERVAL` (5s), the VMs' collectors every

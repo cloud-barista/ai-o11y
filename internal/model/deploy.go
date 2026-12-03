@@ -9,7 +9,11 @@ type JobInfo struct {
 	// Action is install, config (fetch the configuration again and reload)
 	// or uninstall.
 	Action string `json:"action" example:"install" enums:"install,config,uninstall"`
-	Status string `json:"status" example:"running" enums:"running,success,failed"`
+	// Status interrupted: ai-o11y stopped while the job ran and, on its next
+	// start, Semaphore could not tell how the job ended (its task was still
+	// running and was stopped, or Semaphore did not answer). What the VM
+	// ended up with is unknown; run the job again.
+	Status string `json:"status" example:"running" enums:"running,success,failed,interrupted"`
 	// TaskID is the Semaphore task, 0 when none started.
 	TaskID int `json:"taskId" example:"12"`
 	// Error says why a failed job failed.

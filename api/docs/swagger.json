@@ -1437,11 +1437,13 @@
                     "type": "string"
                 },
                 "status": {
+                    "description": "Status interrupted: ai-o11y stopped while the job ran and, on its next\nstart, Semaphore could not tell how the job ended (its task was still\nrunning and was stopped, or Semaphore did not answer). What the VM\nended up with is unknown; run the job again.",
                     "type": "string",
                     "enum": [
                         "running",
                         "success",
-                        "failed"
+                        "failed",
+                        "interrupted"
                     ],
                     "example": "running"
                 },

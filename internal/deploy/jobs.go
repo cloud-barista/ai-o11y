@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+
+	"github.com/cloud-barista/ai-o11y/internal/deploy/semaphore"
 )
 
 // Actions a job runs, each with its playbook (deploy/ansible).
@@ -23,6 +25,10 @@ const (
 	JobRunning = "running"
 	JobSuccess = "success"
 	JobFailed  = "failed"
+	// JobInterrupted is a job ai-o11y stopped following because it stopped
+	// or crashed while the job ran, and whose outcome Semaphore could not
+	// give: what the VM ended up with is unknown.
+	JobInterrupted = "interrupted"
 )
 
 // Job is one run of a playbook against a target's VM.
@@ -33,6 +39,9 @@ type Job struct {
 	Status   string
 	// TaskID is the Semaphore task, zero when none started.
 	TaskID int
+	// Run is what the job registered in Semaphore, kept while it runs so
+	// that a restarted ai-o11y can end it (Service.Recover).
+	Run semaphore.Ref
 	// Error says why a failed job failed.
 	Error string
 	// Output is the end of the task log.
@@ -50,19 +59,25 @@ type JobStore interface {
 	Get(ctx context.Context, id string) (Job, error)
 	// List returns a target's jobs, newest first, up to limit.
 	List(ctx context.Context, targetID string, limit int) ([]Job, error)
+	// Running returns the jobs still marked running.
+	Running(ctx context.Context) ([]Job, error)
 }
 
 // jobRow is a Job in the deploy_job table.
 type jobRow struct {
-	ID         string `gorm:"primaryKey;size:36"`
-	TargetID   string `gorm:"size:256;index"`
-	Action     string `gorm:"size:16"`
-	Status     string `gorm:"size:16"`
-	TaskID     int
-	Error      string    `gorm:"type:text"`
-	Output     string    `gorm:"type:mediumtext"`
-	StartedAt  time.Time `gorm:"index"`
-	FinishedAt *time.Time
+	ID       string `gorm:"primaryKey;size:36"`
+	TargetID string `gorm:"size:256;index"`
+	Action   string `gorm:"size:16"`
+	Status   string `gorm:"size:16"`
+	TaskID   int
+	// The Semaphore project, key and inventory the job registered.
+	SemaphoreProject   int
+	SemaphoreKey       int
+	SemaphoreInventory int
+	Error              string    `gorm:"type:text"`
+	Output             string    `gorm:"type:mediumtext"`
+	StartedAt          time.Time `gorm:"index"`
+	FinishedAt         *time.Time
 }
 
 func (jobRow) TableName() string { return "deploy_job" }
@@ -81,6 +96,7 @@ func NewDBStore(db *gorm.DB) (*DBStore, error) {
 func toRow(j Job) jobRow {
 	return jobRow{
 		ID: j.ID, TargetID: j.TargetID, Action: j.Action, Status: j.Status, TaskID: j.TaskID,
+		SemaphoreProject: j.Run.ProjectID, SemaphoreKey: j.Run.KeyID, SemaphoreInventory: j.Run.InventoryID,
 		Error: j.Error, Output: strings.Join(j.Output, "\n"), StartedAt: j.StartedAt, FinishedAt: j.FinishedAt,
 	}
 }
@@ -88,6 +104,7 @@ func toRow(j Job) jobRow {
 func fromRow(r jobRow) Job {
 	j := Job{
 		ID: r.ID, TargetID: r.TargetID, Action: r.Action, Status: r.Status, TaskID: r.TaskID,
+		Run:   semaphore.Ref{ProjectID: r.SemaphoreProject, KeyID: r.SemaphoreKey, InventoryID: r.SemaphoreInventory, TaskID: r.TaskID},
 		Error: r.Error, Output: []string{}, StartedAt: r.StartedAt.UTC(), FinishedAt: r.FinishedAt,
 	}
 	if r.Output != "" {
@@ -123,6 +140,19 @@ func (s *DBStore) List(ctx context.Context, targetID string, limit int) ([]Job, 
 	var rs []jobRow
 	if err := s.db.WithContext(ctx).Where("target_id = ?", targetID).Order("started_at desc").Limit(limit).Find(&rs).Error; err != nil {
 		return nil, fmt.Errorf("failed to list jobs of %s: %w", targetID, err)
+	}
+	out := make([]Job, 0, len(rs))
+	for _, r := range rs {
+		out = append(out, fromRow(r))
+	}
+	return out, nil
+}
+
+// Running implements JobStore.
+func (s *DBStore) Running(ctx context.Context) ([]Job, error) {
+	var rs []jobRow
+	if err := s.db.WithContext(ctx).Where("status = ?", JobRunning).Order("started_at").Find(&rs).Error; err != nil {
+		return nil, fmt.Errorf("failed to list running jobs: %w", err)
 	}
 	out := make([]Job, 0, len(rs))
 	for _, r := range rs {
@@ -179,6 +209,19 @@ func (m *MemStore) List(_ context.Context, targetID string, limit int) ([]Job, e
 	}
 	if len(out) > limit {
 		out = out[:limit]
+	}
+	return out, nil
+}
+
+// Running implements JobStore.
+func (m *MemStore) Running(_ context.Context) ([]Job, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []Job
+	for _, j := range m.jobs {
+		if j.Status == JobRunning {
+			out = append(out, j)
+		}
 	}
 	return out, nil
 }

@@ -76,6 +76,8 @@ func main() {
 	defer stopRuns()
 	if deps.Deploy != nil {
 		deps.Deploy.Ctx = runCtx
+		// Jobs a previous run left running, as after a crash.
+		deps.Deploy.Recover()
 	}
 
 	server := rest.NewServer(cfg, deps)
@@ -109,6 +111,22 @@ func main() {
 	if err := server.Shutdown(ctx); err != nil {
 		log.Error().Err(err).Msg("Failed to shut down cleanly")
 		os.Exit(1)
+	}
+	if deps.Deploy != nil {
+		// Running jobs stop their Semaphore tasks, delete what they registered
+		// and save their end. Those that do not finish in time are ended by
+		// Recover on the next start.
+		stopRuns()
+		done := make(chan struct{})
+		go func() {
+			deps.Deploy.Wait()
+			close(done)
+		}()
+		select {
+		case <-done:
+		case <-ctx.Done():
+			log.Warn().Msg("Deploy jobs did not end in time; the next start ends them")
+		}
 	}
 }
 

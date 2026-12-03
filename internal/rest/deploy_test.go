@@ -29,6 +29,10 @@ func (okRunner) Run(context.Context, semaphore.RunSpec) (*semaphore.RunResult, e
 	return &semaphore.RunResult{TaskID: 4, Status: semaphore.StatusSuccess, Output: []string{"ok"}}, nil
 }
 
+func (okRunner) Settle(context.Context, semaphore.Ref) (*semaphore.Settled, error) {
+	return &semaphore.Settled{Status: semaphore.StatusSuccess}, nil
+}
+
 func TestDeployRoutes(t *testing.T) {
 	targets := fleet()
 	svc := &deploy.Service{Targets: targets, Access: okAccess{}, Runner: okRunner{}, Jobs: &deploy.MemStore{}, Tokens: &deploy.Tokens{}, ServerURL: "http://aio11y:8094"}

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cloud-barista/ai-o11y/internal/deploy/semaphore"
 	"github.com/cloud-barista/ai-o11y/internal/monitoring/mapping"
 )
 
@@ -47,7 +48,12 @@ func TestDBStore(t *testing.T) {
 	if err := s.Save(ctx, j); err != nil {
 		t.Fatal(err)
 	}
-	_ = s.Save(ctx, Job{ID: "j2", TargetID: "u1", Action: ActionConfig, Status: JobRunning, StartedAt: at.Add(time.Hour)})
+	ref := semaphore.Ref{ProjectID: 1, KeyID: 2, InventoryID: 3, TaskID: 4}
+	_ = s.Save(ctx, Job{ID: "j2", TargetID: "u1", Action: ActionConfig, Status: JobRunning, TaskID: 4, Run: ref, StartedAt: at.Add(time.Hour)})
+	running, err := s.Running(ctx)
+	if err != nil || len(running) != 1 || running[0].ID != "j2" || running[0].Run != ref {
+		t.Fatalf("running = %+v, %v, want j2 with its Semaphore refs", running, err)
+	}
 	got, err := s.Get(ctx, "j1")
 	if err != nil || got.Status != JobSuccess || got.TaskID != 3 || len(got.Output) != 2 || got.FinishedAt == nil {
 		t.Fatalf("job = %+v, %v", got, err)

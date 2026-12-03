@@ -68,6 +68,19 @@ type RunSpec struct {
 	Playbook string
 	// ExtraVars are passed to the playbook as extra variables.
 	ExtraVars map[string]any
+	// Track, when set, is called with what the run has registered so far,
+	// each time it registers more: whoever restarts after a crash can then
+	// find the task and delete the key with Settle.
+	Track func(Ref)
+}
+
+// Ref names what one run registered in Semaphore. Zero IDs were not
+// registered.
+type Ref struct {
+	ProjectID   int `json:"projectId"`
+	KeyID       int `json:"keyId"`
+	InventoryID int `json:"inventoryId"`
+	TaskID      int `json:"taskId"`
 }
 
 // RunResult is the outcome of a Run.
@@ -137,22 +150,35 @@ func (c *Client) Run(ctx context.Context, spec RunSpec) (result *RunResult, err 
 		}
 	}()
 
+	ref := Ref{ProjectID: projectID}
+	track := func() {
+		if spec.Track != nil {
+			spec.Track(ref)
+		}
+	}
+
 	keyID, err := c.CreateSSHKey(ctx, projectID, name, spec.User, spec.PrivateKey)
 	if err != nil {
 		return result, err
 	}
+	ref.KeyID = keyID
+	track()
 	cleanups = append(cleanups, func(cctx context.Context) error { return c.DeleteKey(cctx, projectID, keyID) })
 
 	inventoryID, err := c.CreateInventory(ctx, projectID, name, inventoryText(spec), keyID)
 	if err != nil {
 		return result, err
 	}
+	ref.InventoryID = inventoryID
+	track()
 	cleanups = append(cleanups, func(cctx context.Context) error { return c.DeleteInventory(cctx, projectID, inventoryID) })
 
 	task, err := c.StartTask(ctx, projectID, templateID, inventoryID, spec.ExtraVars)
 	if err != nil {
 		return result, err
 	}
+	ref.TaskID = task.ID
+	track()
 	result.TaskID = task.ID
 	result.Status = task.Status
 	log.Info().Str("run", name).Int("task", task.ID).Str("playbook", spec.Playbook).Msg("Started Semaphore task")

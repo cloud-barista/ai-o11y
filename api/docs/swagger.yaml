@@ -151,10 +151,16 @@ definitions:
       startedAt:
         type: string
       status:
+        description: |-
+          Status interrupted: ai-o11y stopped while the job ran and, on its next
+          start, Semaphore could not tell how the job ended (its task was still
+          running and was stopped, or Semaphore did not answer). What the VM
+          ended up with is unknown; run the job again.
         enum:
         - running
         - success
         - failed
+        - interrupted
         example: running
         type: string
       targetId:
