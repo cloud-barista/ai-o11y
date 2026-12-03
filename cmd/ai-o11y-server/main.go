@@ -218,6 +218,7 @@ func newDeps(cfg *config.Config, sources *monitoring.Registry[monitoring.TargetS
 			Backend: deps.Backend, Targets: deps.Targets, Store: deps.Health,
 			StaleAfter: h.StaleAfter, IngestWindow: h.IngestWindow, DropRatio: h.DropRatio,
 			ForgetAfter: h.ForgetAfter, RecoveryWindow: h.RecoveryWindow,
+			Failover: cfg.Backend.WriteMode == config.WriteFailover,
 		}
 	}
 	return deps, nil

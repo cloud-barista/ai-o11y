@@ -20,31 +20,76 @@
   input { padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text); min-width: 220px; }
   button { padding: 6px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--text); cursor: pointer; }
   #status { color: var(--muted); }
-  main { display: grid; grid-template-columns: 1fr 340px; gap: 12px; padding: 12px 16px; }
+  main { display: grid; grid-template-columns: 1fr 360px; gap: 12px; padding: 12px 16px; }
   @media (max-width: 1000px) { main { grid-template-columns: 1fr; } }
   .card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
   #graph { overflow: auto; }
   #side { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
-  #detail, #events { padding: 12px; word-break: break-all; }
+  #detail, #events { padding: 12px; overflow-wrap: anywhere; }
   #detail h2, #events h2 { font-size: 14px; margin: 0 0 8px; }
-  #detail dl { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 4px 8px; }
-  #detail dt { color: var(--muted); }
-  #detail dd { margin: 0; }
+  #detail dl { margin: 0; }
+  #detail dt { color: var(--muted); font-size: 12px; margin-top: 8px; }
+  #detail dt:first-child { margin-top: 0; }
+  #detail dd { margin: 2px 0 0; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+  #detail dd.up { color: var(--up); } #detail dd.down { color: var(--down); } #detail dd.unknown { color: var(--unknown); }
+  #detail h3 { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; margin: 14px 0 0; }
   #events ol { list-style: none; margin: 0; padding: 0; max-height: 360px; overflow: auto; font-size: 12px; }
   #events li { padding: 4px 0; border-bottom: 1px solid var(--line); }
   #events time { color: var(--muted); margin-right: 6px; }
+  .col-sub { font-size: 11px; fill: var(--muted); opacity: .8; }
   .col-title { font-size: 12px; fill: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
   .node rect.box { fill: var(--panel); stroke: var(--line); stroke-width: 1; cursor: pointer; }
   .node.sel rect.box { stroke: var(--text); stroke-width: 2; }
   .node text { font-size: 12px; fill: var(--text); pointer-events: none; }
   .node text.sub { fill: var(--muted); font-size: 11px; }
   .dot.up, .st.up { fill: var(--up); color: var(--up); } .dot.down, .st.down { fill: var(--down); color: var(--down); } .dot.unknown, .st.unknown { fill: var(--unknown); color: var(--unknown); }
-  .spark { fill: none; stroke: var(--spark); stroke-width: 1.2; }
-  .link { fill: none; stroke-width: 1.5; opacity: .7; }
+  .spark { fill: none; stroke: var(--spark); stroke-width: 1.5; }
+  .spark-area { fill: var(--spark); opacity: .12; stroke: none; }
+  .axis { stroke: var(--muted); stroke-width: 1; }
+  .grid { stroke: var(--line); stroke-width: 1; stroke-dasharray: 2 3; }
+  .tick { font-size: 10px; fill: var(--muted); }
+  .chart-title { font-size: 10px; fill: var(--muted); }
+  .link { fill: none; stroke-width: 1.5; opacity: .8; stroke-linejoin: round; }
+  .link.odd { stroke-dasharray: 5 3; stroke-width: 2; opacity: 1; }
+  .link.hl { stroke-width: 2.5; opacity: 1; }
+  .focus .link:not(.hl) { opacity: .15; }
+  .focus .node.dim { opacity: .35; }
+  .flow .link.up:not(.bar) { stroke-dasharray: 6 4; animation: flow .8s linear infinite; animation-delay: var(--d, 0s); }
+  @keyframes flow { to { stroke-dashoffset: -10; } }
+  .gapband { fill: var(--down); opacity: .12; }
+  .chart-title.warn { fill: var(--down); }
+  .ev { stroke-width: 1; stroke-dasharray: 3 2; }
+  .ev.down { stroke: var(--down); } .ev.up { stroke: var(--up); } .ev.unknown { stroke: var(--unknown); }
+  #compare svg { display: block; margin-top: 6px; }
+  .hint { color: var(--muted); font-size: 12px; margin-top: 2px; }
+  #compare .keys { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; margin-top: 4px; }
+  #compare .keys i { display: inline-block; width: 12px; height: 3px; margin-right: 4px; vertical-align: 3px; }
+  .state { margin: 2px 0 6px; color: var(--muted); }
+  .badge { display: inline-block; padding: 1px 8px; border-radius: 10px; color: #fff; font-size: 12px; }
+  .badge.up { background: var(--up); } .badge.down { background: var(--down); } .badge.unknown { background: var(--unknown); }
+  .reason.down { color: var(--down); font-size: 12px; margin-bottom: 6px; }
+  .chain { margin: 10px 0 4px; padding: 8px; border: 1px solid var(--line); border-radius: 8px; }
+  .side-row { display: flex; gap: 8px; align-items: flex-start; }
+  .side-col { color: var(--muted); font-size: 12px; min-width: 64px; padding-top: 4px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 4px; }
+  .chip { font: inherit; font-size: 12px; padding: 2px 8px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel); color: var(--text); cursor: pointer; }
+  .chip::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 5px; background: var(--unknown); vertical-align: 1px; }
+  .chip.up::before { background: var(--up); } .chip.down::before { background: var(--down); }
+  .chip.sel { border-color: var(--text); font-weight: 600; cursor: default; }
+  .arrow { color: var(--muted); font-size: 12px; margin: 4px 0 4px 72px; }
+  .arrow .bad { margin-left: 14px; } .arrow .bad.down { color: var(--down); } .arrow .bad.standby, .arrow .bad.unknown { color: var(--unknown); }
+  details { margin-top: 12px; } summary { cursor: pointer; color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .05em; }
   .link.up { stroke: var(--up); } .link.down { stroke: var(--down); } .link.unknown { stroke: var(--unknown); }
-  .legend { display: flex; gap: 12px; color: var(--muted); font-size: 12px; }
-  .legend span::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 4px; vertical-align: -1px; }
-  .legend .up::before { background: var(--up); } .legend .down::before { background: var(--down); } .legend .unknown::before { background: var(--unknown); }
+  .link.standby { stroke: var(--unknown); stroke-dasharray: 2 4; stroke-width: 1.5; opacity: .9; }
+  .dot.standby { fill: var(--unknown); }
+  #detail dd.standby { color: var(--unknown); }
+  #legend { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; padding: 6px 16px; background: var(--panel); border-bottom: 1px solid var(--line); font-size: 12px; color: var(--muted); }
+  #legend .grp { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; }
+  #legend .sep { width: 1px; height: 16px; background: var(--line); }
+  #legend b { color: var(--text); font-weight: 600; margin-right: 4px; }
+  #legend .dotk::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 5px; vertical-align: -1px; }
+  #legend .dotk.up::before { background: var(--up); } #legend .dotk.down::before { background: var(--down); } #legend .dotk.unknown::before { background: var(--unknown); }
+  #legend svg { vertical-align: middle; margin-right: 5px; }
 </style>
 </head>
 <body>
@@ -53,23 +98,41 @@
   <input id="token" type="password" placeholder="API token (kept in this tab only)" autocomplete="off">
   <button id="load">Load</button>
   <span id="status"></span>
-  <span class="legend"><span class="up">up</span><span class="down">down</span><span class="unknown">unknown</span></span>
 </header>
+<div id="legend">
+  <span class="grp"><b>Box</b>
+    <span class="dotk up">up: working</span>
+    <span class="dotk down">down: checked, has a problem</span>
+    <span class="dotk unknown">unknown: could not be checked</span></span>
+  <span class="sep"></span>
+  <span class="grp"><b>Line</b>
+    <span><svg width="26" height="6"><line x1="0" y1="3" x2="26" y2="3" stroke="var(--up)" stroke-width="2" stroke-dasharray="6 4"/></svg>data flowing</span>
+    <span><svg width="26" height="6"><line x1="0" y1="3" x2="26" y2="3" stroke="var(--down)" stroke-width="2" stroke-dasharray="5 3"/></svg>broken link</span>
+    <span><svg width="26" height="6"><line x1="0" y1="3" x2="26" y2="3" stroke="var(--unknown)" stroke-width="2" stroke-dasharray="2 4"/></svg>standby: used only while the one before it fails</span></span>
+</div>
 <main>
   <div id="graph" class="card"><svg id="svg" xmlns="http://www.w3.org/2000/svg"></svg></div>
   <div id="side">
-    <aside id="detail" class="card"><h2>Select a node</h2><p style="color:var(--muted)">Lines are connections a component or configuration names. The small graph in a box is its rate of received samples over the last minutes.</p></aside>
+    <aside id="detail" class="card"><h2>Select a node</h2><p style="color:var(--muted)">Lines are connections a component or configuration names. Where every box on the left links to every box on the right, the links share one bar; a link that is not up is drawn again beside it, dashed. A grey dotted line is a standby path: a write address a collector uses only while the ones before it fail. Select a box to bring out every flow through it, from the collectors to the queries, and to compare it with the other boxes of its role; select empty space to clear. The chart in a box is the data points per second that component received (one point is one metric value at one time); the left axis is points/s, the bottom axis runs from the oldest kept reading to the last check. A red band is time the component could not be read.</p></aside>
     <section id="events" class="card"><h2>Status changes</h2><ol id="eventList"></ol></section>
   </div>
 </main>
 <script>
 (function () {
   "use strict";
-  var COLS = [["vm", "VM collectors"], ["write", "Write"], ["relay", "Relay"], ["store", "Storage nodes"], ["read", "Read"], ["query", "Query"], ["other", "Other"]];
-  var W = 190, H = 52, GAP = 12, PAD = 24, COLW = 230, SW = 70, SH = 18;
+  // Each column: kind, title, and one line on what is in it.
+  var COLS = [["vm", "VM collectors", "the collector on each VM"], ["write", "Write", "where the collectors send"],
+    ["relay", "Relay", "passes writes on to storage"], ["store", "Storage nodes", "keep the samples"],
+    ["read", "Read", "read storage for queries"], ["query", "Query", "where ai-o11y queries"],
+    ["other", "Other", "outside the write and read path"]];
+  var W = 200, H = 52, HC = 160, GAP = 14, PAD = 24, COLW = 245;
+  // Chart area inside a box: left margin for the value ticks, bottom for time ticks.
+  var CX = 34, CY = 70, CW = W - CX - 10, CH = HC - CY - 24;
   var tokenEl = document.getElementById("token"), statusEl = document.getElementById("status");
   var svg = document.getElementById("svg"), detail = document.getElementById("detail"), eventList = document.getElementById("eventList");
-  var NS = "http://www.w3.org/2000/svg", data = null, selected = null, timer = null;
+  var NS = "http://www.w3.org/2000/svg", data = null, selected = null, timer = null, focus = null, detailsOpen = false;
+  var help = detail.innerHTML;
+  var PALETTE = ["#3b6fd8", "#e8853d", "#9a5bd6", "#2a9d8f", "#c9459a", "#7a8c2e"];
 
   try { tokenEl.value = sessionStorage.getItem("aio11y-token") || ""; } catch (e) {}
 
@@ -85,7 +148,10 @@
     if (!m) return n.name || n.id;
     return n.kind === "write" || n.kind === "query" ? m[1] : m[1].replace(/:\d+$/, "");
   }
-  function hhmmss(t) { return new Date(t).toLocaleTimeString(); }
+  function hhmmss(t) {
+    var d = new Date(t);
+    return [d.getHours(), d.getMinutes(), d.getSeconds()].map(function (x) { return (x < 10 ? "0" : "") + x; }).join(":");
+  }
 
   function load() {
     var token = tokenEl.value.trim();
@@ -103,17 +169,217 @@
     timer = setTimeout(load, 5000);
   }
 
-  function spark(g, rates) {
-    if (!rates || rates.length < 2) return;
-    var max = 0, t0 = Date.parse(rates[0].t), t1 = Date.parse(rates[rates.length - 1].t);
-    rates.forEach(function (p) { if (p.v > max) max = p.v; });
+  function fmt(v) { return v >= 100 ? v.toFixed(0) : v >= 10 ? v.toFixed(1) : v.toFixed(2).replace(/\.?0+$/, "") || "0"; }
+  function ago(ms) { return ms < 120000 ? "-" + Math.round(ms / 1000) + "s" : "-" + Math.round(ms / 60000) + "m"; }
+
+  function hasChart(n) { return n.rates && n.rates.length >= 2; }
+  function now() { return Date.parse(data.checkedAt) || Date.now(); }
+
+  // stale is how old a series' last reading may be before its chart says
+  // there is no data rather than showing that reading as now: a few of its
+  // own steps (node counters come every 5s, write addresses every 30s).
+  function stale(rates) {
+    var ds = [];
+    for (var i = 1; i < rates.length; i++) ds.push(Date.parse(rates[i].t) - Date.parse(rates[i - 1].t));
+    ds.sort(function (a, b) { return a - b; });
+    return Math.max(15000, 2.5 * (ds[Math.floor(ds.length / 2)] || 0));
+  }
+
+  // lastValue is a series' state at the last check: its last value, or
+  // since when it has none.
+  function lastValue(rates) {
+    var last = rates[rates.length - 1], ok = null;
+    for (var i = rates.length - 1; i >= 0; i--) if (!rates[i].gap) { ok = rates[i]; break; }
+    if (last.gap || now() - Date.parse(last.t) > stale(rates)) {
+      var since = ok ? Date.parse(ok.t) : Date.parse(rates[0].t);
+      return { stale: true, since: since, v: ok ? ok.v : null };
+    }
+    return { stale: false, v: last.v };
+  }
+
+  // plot draws series of {rates, cls|color} into the area b of g: value ticks
+  // (0, half, peak), a time axis from the oldest point to the last check,
+  // red bands where a series could not be read (bands), lines broken there,
+  // and dashed marks at status changes (marks: [{at, to}]).
+  function plot(g, b, series, opt) {
+    opt = opt || {};
+    var t1 = now(), t0 = t1, max = 0;
+    series.forEach(function (s) {
+      t0 = Math.min(t0, Date.parse(s.rates[0].t));
+      s.rates.forEach(function (p) { if (!p.gap && p.v > max) max = p.v; });
+    });
     if (t1 <= t0) return;
-    var d = rates.map(function (p, i) {
-      var x = W - SW - 8 + (Date.parse(p.t) - t0) / (t1 - t0) * SW;
-      var y = 8 + SH - (max > 0 ? p.v / max * SH : 0);
-      return (i ? "L" : "M") + x.toFixed(1) + "," + y.toFixed(1);
-    }).join(" ");
-    g.appendChild(el("path", { d: d, "class": "spark" }));
+    var top = max > 0 ? max * 1.1 : 1;
+    function X(t) { return b.x + Math.max(0, Math.min(1, (t - t0) / (t1 - t0))) * b.w; }
+    function Y(v) { return b.y + b.h - v / top * b.h; }
+    [0, top / 2, top].forEach(function (v, i) {
+      if (i) g.appendChild(el("line", { x1: b.x, x2: b.x + b.w, y1: Y(v), y2: Y(v), "class": "grid" }));
+      g.appendChild(el("text", { x: b.x - 4, y: Y(v) + 3, "text-anchor": "end", "class": "tick" }, fmt(v)));
+    });
+    series.forEach(function (s) {
+      var segs = [[]], rs = s.rates, gapFrom = null;
+      rs.forEach(function (p, i) {
+        var t = Date.parse(p.t);
+        if (p.gap) {
+          if (segs[segs.length - 1].length) segs.push([]);
+          if (gapFrom == null) gapFrom = i > 0 && !rs[i - 1].gap ? Date.parse(rs[i - 1].t) : t;
+          return;
+        }
+        if (gapFrom != null && opt.bands) g.appendChild(el("rect", { x: X(gapFrom), y: b.y, width: Math.max(X(t) - X(gapFrom), 1), height: b.h, "class": "gapband" }));
+        gapFrom = null;
+        segs[segs.length - 1].push(X(t).toFixed(1) + "," + Y(p.v).toFixed(1));
+      });
+      var lastT = Date.parse(rs[rs.length - 1].t);
+      if (opt.bands) {
+        if (gapFrom != null) g.appendChild(el("rect", { x: X(gapFrom), y: b.y, width: Math.max(X(t1) - X(gapFrom), 1), height: b.h, "class": "gapband" }));
+        else if (t1 - lastT > stale(rs)) g.appendChild(el("rect", { x: X(lastT), y: b.y, width: Math.max(X(t1) - X(lastT), 1), height: b.h, "class": "gapband" }));
+      }
+      segs.forEach(function (pts) {
+        if (!pts.length) return;
+        var first = pts[0].split(",")[0], last = pts[pts.length - 1].split(",")[0];
+        if (opt.area) g.appendChild(el("path", { d: "M" + first + "," + (b.y + b.h) + " L" + pts.join(" L") + " L" + last + "," + (b.y + b.h) + " Z", "class": "spark-area" }));
+        var line = el("path", { d: "M" + pts.join(" L"), "class": "spark" });
+        if (s.color) line.setAttribute("style", "stroke:" + s.color);
+        g.appendChild(line);
+      });
+    });
+    (opt.marks || []).forEach(function (m) {
+      var t = Date.parse(m.at);
+      if (t < t0 || t > t1) return;
+      var ln = el("line", { x1: X(t), x2: X(t), y1: b.y, y2: b.y + b.h, "class": "ev " + m.to });
+      ln.appendChild(el("title", {}, hhmmss(m.at) + " " + (m.name || "") + " → " + m.to));
+      g.appendChild(ln);
+    });
+    g.appendChild(el("line", { x1: b.x, x2: b.x, y1: b.y, y2: b.y + b.h, "class": "axis" }));
+    g.appendChild(el("line", { x1: b.x, x2: b.x + b.w, y1: b.y + b.h, y2: b.y + b.h, "class": "axis" }));
+    [[t0, "start"], [(t0 + t1) / 2, "middle"], [t1, "end"]].forEach(function (t) {
+      g.appendChild(el("line", { x1: X(t[0]), x2: X(t[0]), y1: b.y + b.h, y2: b.y + b.h + 3, "class": "axis" }));
+      g.appendChild(el("text", { x: X(t[0]), y: b.y + b.h + 14, "text-anchor": t[1], "class": "tick" }, t[0] === t1 ? "now" : ago(t1 - t[0])));
+    });
+  }
+
+  // chart draws a box's own chart and its title.
+  function chart(g, rates) {
+    var lv = lastValue(rates);
+    var title = lv.stale ? "no data since " + hhmmss(lv.since) + (lv.v != null ? ", last " + fmt(lv.v) : "") : "data points in/s · now " + fmt(lv.v);
+    g.appendChild(el("text", { x: 12, y: CY - 14, "class": "chart-title" + (lv.stale ? " warn" : "") }, title));
+    plot(g, { x: CX, y: CY, w: CW, h: CH }, [{ rates: rates }], { area: true, bands: true });
+  }
+
+  // flowOf is every box and link on a flow through id: what feeds it, back to
+  // the collectors, and what it feeds, on to the queries.
+  function flowOf(id, pos) {
+    var es = [];
+    data.links.forEach(function (l) {
+      var a = pos[l.from], b = pos[l.to];
+      if (!a || !b || a.c === b.c) return;
+      es.push(a.c < b.c ? { s: l.from, t: l.to, l: l } : { s: l.to, t: l.from, l: l });
+    });
+    var nodes = {}, links = {};
+    nodes[id] = 1;
+    [["s", "t"], ["t", "s"]].forEach(function (dir) {
+      var seen = {}, todo = [id];
+      seen[id] = 1;
+      while (todo.length) {
+        var cur = todo.shift();
+        es.forEach(function (e) {
+          if (e[dir[0]] !== cur) return;
+          links[e.l.from + "\n" + e.l.to] = 1;
+          var nx = e[dir[1]];
+          nodes[nx] = 1;
+          if (!seen[nx]) { seen[nx] = 1; todo.push(nx); }
+        });
+      }
+    });
+    return { nodes: nodes, links: links };
+  }
+
+  // Links attach at a box's title row, so boxes side by side give level lines.
+  function ay(p) { return p.y + H / 2; }
+  function tip(l) { return l.from + " → " + l.to + "\n" + l.status + (l.reason ? ": " + l.reason : ""); }
+
+  // elbow draws one link as horizontal, vertical, horizontal through x.
+  function elbow(x1, y1, x, x2, y2, cls, l) {
+    var p = el("path", { d: "M" + x1 + "," + y1 + " H" + x + " V" + y2 + " H" + x2, "class": cls, "marker-end": "url(#arrow-" + l.status + ")" });
+    p.appendChild(el("title", {}, tip(l)));
+    svg.appendChild(p);
+  }
+
+  // links draws the connections between columns. Links between the same two
+  // columns are split into groups that share no box; a group where every left
+  // box links to every right box is drawn as one bus (stubs into a vertical
+  // bar in the gap). Any other group is drawn link by link. Links that are
+  // not up are drawn again on their own lane beside the bus, dashed, so the
+  // broken pair shows; the selected box's links are drawn on top.
+  function links(pos) {
+    var gaps = {}, standby = [];
+    data.links.forEach(function (l) {
+      var a = pos[l.from], b = pos[l.to];
+      if (!a || !b || a.c === b.c) return;
+      // A standby path is not part of any bus: it is drawn on its own lane.
+      if (l.status === "standby") { standby.push(l); return; }
+      var f = a.c < b.c ? { s: l.from, t: l.to } : { s: l.to, t: l.from };
+      var k = Math.min(a.c, b.c) + ">" + Math.max(a.c, b.c);
+      (gaps[k] = gaps[k] || []).push({ l: l, s: f.s, t: f.t });
+    });
+    var perGap = {};
+    Object.keys(gaps).forEach(function (k) {
+      var es = gaps[k], groups = [];
+      // Group by shared boxes (connected parts of the bipartite graph).
+      es.forEach(function (e) {
+        var hit = groups.filter(function (g) { return g.s[e.s] || g.t[e.t]; });
+        var g = { s: {}, t: {}, es: [] };
+        hit.forEach(function (h) {
+          Object.assign(g.s, h.s); Object.assign(g.t, h.t); g.es = g.es.concat(h.es);
+          groups.splice(groups.indexOf(h), 1);
+        });
+        g.s[e.s] = 1; g.t[e.t] = 1; g.es.push(e);
+        groups.push(g);
+      });
+      var to = +k.split(">")[1];
+      groups.forEach(function (g) {
+        var ns = Object.keys(g.s).length, nt = Object.keys(g.t).length, n = perGap[to] = (perGap[to] || 0) + 1;
+        var bx = PAD + to * COLW - (COLW - W) / 2 + (n - 1) * 8;
+        var seen = {}, full = true;
+        g.es.forEach(function (e) { seen[e.s + "\n" + e.t] = 1; });
+        Object.keys(g.s).forEach(function (a) { Object.keys(g.t).forEach(function (b) { if (!seen[a + "\n" + b]) full = false; }); });
+        if (full && ns * nt > 1) bus(pos, g, bx); else g.es.forEach(function (e) { elbow(pos[e.s].x + W, ay(pos[e.s]), bx, pos[e.t].x, ay(pos[e.t]), "link " + e.l.status, e.l); });
+      });
+    });
+    standby.forEach(function (l) {
+      var a = pos[l.from], b = pos[l.to];
+      if (a.c > b.c) { var t = a; a = b; b = t; }
+      elbow(a.x + W, ay(a) + 4, b.x - (COLW - W) / 2 + 10, b.x, ay(b) + 4, "link standby", l);
+    });
+    if (focus) data.links.forEach(function (l) {
+      if (!focus.links[l.from + "\n" + l.to]) return;
+      var a = pos[l.from], b = pos[l.to];
+      if (!a || !b || a.c === b.c) return;
+      if (a.c > b.c) { var t = a; a = b; b = t; }
+      var bx = b.x - (COLW - W) / 2;
+      elbow(a.x + W, ay(a), bx, b.x, ay(b), "link hl " + l.status, l);
+    });
+  }
+
+  function bus(pos, g, bx) {
+    var all = g.es.every(function (e) { return e.l.status === g.es[0].l.status; }) ? g.es[0].l.status : "up";
+    var ys = [], tipText = g.es.map(function (e) { return tip(e.l); }).join("\n\n");
+    function seg(d, arrow, bar) {
+      var p = el("path", { d: d, "class": "link " + all + (bar ? " bar" : "") });
+      if (arrow) p.setAttribute("marker-end", "url(#arrow-" + all + ")");
+      p.appendChild(el("title", {}, tipText));
+      svg.appendChild(p);
+    }
+    Object.keys(g.s).forEach(function (id) { var y = ay(pos[id]); ys.push(y); seg("M" + (pos[id].x + W) + "," + y + " H" + bx); });
+    Object.keys(g.t).forEach(function (id) { var y = ay(pos[id]); ys.push(y); seg("M" + bx + "," + y + " H" + pos[id].x, true); });
+    seg("M" + bx + "," + Math.min.apply(null, ys) + " V" + Math.max.apply(null, ys), false, true);
+    var lane = 0;
+    g.es.forEach(function (e) {
+      if (e.l.status === all) return;
+      lane++;
+      var x = bx + (lane % 2 ? 1 : -1) * 5 * Math.ceil(lane / 2);
+      elbow(pos[e.s].x + W, ay(pos[e.s]) + 3, x, pos[e.t].x, ay(pos[e.t]) + 3, "link odd " + e.l.status, e.l);
+    });
   }
 
   function draw() {
@@ -122,36 +388,41 @@
     cols.forEach(function (col, i) {
       var x = PAD + i * COLW;
       svg.appendChild(el("text", { x: x, y: 18, "class": "col-title" }, col[1]));
+      svg.appendChild(el("text", { x: x, y: 33, "class": "col-sub" }, col[2]));
       var nodes = data.nodes.filter(function (n) { return n.kind === col[0]; });
       rows = Math.max(rows, nodes.length);
-      nodes.forEach(function (n, j) { pos[n.id] = { x: x, y: PAD + 8 + j * (H + GAP) }; });
+      var y = PAD + 22;
+      nodes.forEach(function (n) { var h = hasChart(n) ? HC : H; pos[n.id] = { x: x, y: y, h: h, c: i }; y += h + GAP; });
+      rows = Math.max(rows, y);
     });
     svg.setAttribute("width", PAD * 2 + Math.max(cols.length - 1, 0) * COLW + W);
-    svg.setAttribute("height", Math.max(PAD * 2 + 8 + rows * (H + GAP), 200));
-
-    data.links.forEach(function (l) {
-      var a = pos[l.from], b = pos[l.to];
-      if (!a || !b) return;
-      var x1 = a.x + W, y1 = a.y + H / 2, x2 = b.x, y2 = b.y + H / 2;
-      if (x2 < x1) { x1 = b.x + W; x2 = a.x; y1 = b.y + H / 2; y2 = a.y + H / 2; }
-      var mx = (x1 + x2) / 2;
-      var p = el("path", { d: "M" + x1 + "," + y1 + " C" + mx + "," + y1 + " " + mx + "," + y2 + " " + x2 + "," + y2, "class": "link " + l.status });
-      p.appendChild(el("title", {}, l.from + " → " + l.to + "\n" + l.status + (l.reason ? ": " + l.reason : "")));
-      svg.appendChild(p);
+    svg.setAttribute("height", Math.max(rows + PAD, 200));
+    var defs = el("defs", {});
+    ["up", "down", "unknown", "standby"].forEach(function (st) {
+      var m = el("marker", { id: "arrow-" + st, viewBox: "0 0 8 8", refX: 8, refY: 4, markerWidth: 7, markerHeight: 7, orient: "auto" });
+      m.appendChild(el("path", { d: "M0,0 L8,4 L0,8 Z", "class": "dot " + st }));
+      defs.appendChild(m);
     });
+    svg.appendChild(defs);
+
+    focus = selected && pos[selected] ? flowOf(selected, pos) : null;
+    svg.setAttribute("class", (focus ? "focus " : "") + "flow");
+    // Redrawn lines pick up the animation where the old ones were.
+    svg.style.setProperty("--d", -(performance.now() % 800) / 1000 + "s");
+    links(pos);
 
     data.nodes.forEach(function (n) {
       var p = pos[n.id];
       if (!p) return;
-      var g = el("g", { "class": "node" + (selected === n.id ? " sel" : ""), transform: "translate(" + p.x + "," + p.y + ")" });
-      g.appendChild(el("rect", { width: W, height: H, rx: 6, "class": "box" }));
+      var g = el("g", { "class": "node" + (selected === n.id ? " sel" : "") + (focus && !focus.nodes[n.id] ? " dim" : ""), transform: "translate(" + p.x + "," + p.y + ")" });
+      g.appendChild(el("rect", { width: W, height: p.h, rx: 6, "class": "box" }));
       g.appendChild(el("circle", { cx: 14, cy: 16, r: 5, "class": "dot " + n.status }));
-      g.appendChild(el("text", { x: 26, y: 20 }, short(label(n), 16)));
-      var sub = [n.type, n.detail && n.detail.ingest_rate].filter(Boolean).join(" · ");
+      g.appendChild(el("text", { x: 26, y: 20 }, short(label(n), 24)));
+      var sub = [n.type, !hasChart(n) && n.detail && n.detail.ingest_rate].filter(Boolean).join(" · ");
       if (n.status !== "up" && n.reason) sub = n.reason;
-      g.appendChild(el("text", { x: 12, y: 40, "class": "sub" }, short(sub, 28)));
-      spark(g, n.rates);
-      g.addEventListener("click", function () { selected = n.id; show(n); draw(); });
+      g.appendChild(el("text", { x: 12, y: 38, "class": "sub" }, short(sub, 30)));
+      if (hasChart(n)) chart(g, n.rates);
+      g.addEventListener("click", function (ev) { ev.stopPropagation(); selected = n.id; draw(); });
       svg.appendChild(g);
     });
     if (selected) {
@@ -160,9 +431,85 @@
     }
   }
 
+  function node(id) { return data.nodes.filter(function (m) { return m.id === id; })[0]; }
+  function colOf(kind) { for (var i = 0; i < COLS.length; i++) if (COLS[i][0] === kind) return i; return COLS.length; }
+  function div(cls, text) { var d = document.createElement("div"); if (cls) d.className = cls; if (text != null) d.textContent = text; return d; }
+
+  // show fills the side panel for the selected box: its state, the boxes
+  // right before and after it with how each link stands, its comparison
+  // chart, and its raw fields folded away.
   function show(n) {
     while (detail.firstChild) detail.removeChild(detail.firstChild);
     var h = document.createElement("h2"); h.textContent = label(n); detail.appendChild(h);
+    var st = div("state");
+    var dot = document.createElement("span"); dot.className = "badge " + n.status; dot.textContent = n.status; st.appendChild(dot);
+    if (n.since) st.appendChild(document.createTextNode(" since " + hhmmss(n.since)));
+    if (n.detail && n.detail.ingest_rate) st.appendChild(document.createTextNode(" · " + n.detail.ingest_rate.replace("/s", " points in/s")));
+    detail.appendChild(st);
+    if (n.status !== "up" && n.reason) detail.appendChild(div("reason down", n.reason));
+
+    // Neighbours: a link to a box in an earlier column comes before, a later
+    // one after.
+    var me = colOf(n.kind), before = [], after = [];
+    data.links.forEach(function (l) {
+      if (l.from !== n.id && l.to !== n.id) return;
+      var other = node(l.from === n.id ? l.to : l.from);
+      if (!other) return;
+      (colOf(other.kind) < me ? before : after).push({ n: other, l: l });
+    });
+    var chain = div("chain");
+    function side(list) {
+      var byCol = {};
+      list.forEach(function (e) { (byCol[e.n.kind] = byCol[e.n.kind] || []).push(e); });
+      Object.keys(byCol).sort(function (x, y) { return colOf(x) - colOf(y); }).forEach(function (k) {
+        var row = div("side-row");
+        row.appendChild(div("side-col", COLS[colOf(k)] ? COLS[colOf(k)][1] : k));
+        var chips = div("chips");
+        byCol[k].forEach(function (e) {
+          var c = document.createElement("button"); c.className = "chip " + e.n.status;
+          c.textContent = label(e.n);
+          c.title = "open " + label(e.n);
+          c.addEventListener("click", function () { selected = e.n.id; draw(); });
+          chips.appendChild(c);
+        });
+        row.appendChild(chips);
+        chain.appendChild(row);
+      });
+    }
+    // arrow says how the links on one side stand, counted by status, and
+    // names each one that is not up with its reason.
+    function arrow(list) {
+      if (!list.length) return;
+      var count = {};
+      list.forEach(function (e) { count[e.l.status] = (count[e.l.status] || 0) + 1; });
+      var parts = ["up", "down", "unknown", "standby"].filter(function (k) { return count[k]; })
+        .map(function (k) { return count[k] + " " + k; });
+      var a = div("arrow");
+      a.appendChild(div(null, "↓ " + list.length + (list.length > 1 ? " links: " : " link: ") + (parts.length === 1 && list.length > 1 ? "all " + parts[0].split(" ")[1] : parts.join(", "))));
+      list.forEach(function (e) {
+        if (e.l.status === "up") return;
+        var why = e.l.reason || "";
+        if (why.indexOf(e.l.status) === 0) why = why.slice(e.l.status.length).replace(/^[:\s]+/, "");
+        a.appendChild(div("bad " + e.l.status, label(e.n) + " " + e.l.status + (why ? ": " + why : "")));
+      });
+      chain.appendChild(a);
+    }
+    side(before);
+    arrow(before);
+    var self = div("side-row self");
+    self.appendChild(div("side-col", "This box"));
+    var sc = div("chips"), chip = div("chip sel " + n.status, label(n)); sc.appendChild(chip); self.appendChild(sc);
+    chain.appendChild(self);
+    arrow(after);
+    side(after);
+    if (before.length || after.length) detail.appendChild(chain);
+
+    compare(n);
+
+    var more = document.createElement("details");
+    if (detailsOpen) more.open = true;
+    more.addEventListener("toggle", function () { detailsOpen = more.open; });
+    var sum = document.createElement("summary"); sum.textContent = "Details"; more.appendChild(sum);
     var dl = document.createElement("dl");
     function row(k, v) {
       if (v == null || v === "") return;
@@ -170,13 +517,38 @@
       var dd = document.createElement("dd"); dd.textContent = v;
       dl.appendChild(dt); dl.appendChild(dd);
     }
-    row("id", n.id); row("kind", n.kind); row("type", n.type); row("status", n.status); row("reason", n.reason);
+    row("name", n.name); row("id", n.id); row("kind", n.kind); row("type", n.type); row("reason", n.reason);
     row("since", n.since && new Date(n.since).toLocaleString());
     Object.keys(n.detail || {}).sort().forEach(function (k) { row(k, n.detail[k]); });
-    data.links.filter(function (l) { return l.from === n.id || l.to === n.id; }).forEach(function (l) {
-      row(l.from === n.id ? "→ " + l.to : "← " + l.from, l.status + (l.reason ? ": " + l.reason : ""));
+    more.appendChild(dl);
+    detail.appendChild(more);
+  }
+
+  // compare draws the selected box's role (same kind and type) in one chart,
+  // one line per box, with the role's status changes marked: when one box
+  // stops, the others taking its share shows as their lines rising.
+  function compare(n) {
+    var peers = data.nodes.filter(function (m) { return m.kind === n.kind && m.type === n.type && hasChart(m); });
+    if (!peers.length) return;
+    var box = document.createElement("div"); box.id = "compare";
+    var h3 = document.createElement("h3"); h3.textContent = "Compare all " + (n.type || n.kind) + " nodes";
+    var sub = document.createElement("div"); sub.className = "hint"; sub.textContent = "data points each received per second; dashed lines are status changes"; box.appendChild(h3); box.appendChild(sub);
+    var w = 330, hgt = 170, sv = el("svg", { width: w, height: hgt });
+    var ids = {}, series = peers.map(function (m, i) { ids[m.id] = 1; return { rates: m.rates, color: PALETTE[i % PALETTE.length] }; });
+    var marks = (data.events || []).filter(function (e) { return ids[e.id] && e.from !== e.to; });
+    plot(sv, { x: 36, y: 8, w: w - 46, h: hgt - 30 }, series, { marks: marks });
+    box.appendChild(sv);
+    var keys = document.createElement("div"); keys.className = "keys";
+    peers.forEach(function (m, i) {
+      var k = document.createElement("span"), sw = document.createElement("i");
+      sw.style.background = PALETTE[i % PALETTE.length];
+      k.appendChild(sw);
+      k.appendChild(document.createTextNode(label(m) + (m.status !== "up" ? " (" + m.status + ")" : "")));
+      if (m.id === n.id) k.style.fontWeight = "bold";
+      keys.appendChild(k);
     });
-    detail.appendChild(dl);
+    box.appendChild(keys);
+    detail.appendChild(box);
   }
 
   function events() {
@@ -194,6 +566,7 @@
   }
 
   document.getElementById("load").addEventListener("click", load);
+  svg.addEventListener("click", function () { if (!selected) return; selected = null; detail.innerHTML = help; draw(); });
   tokenEl.addEventListener("keydown", function (e) { if (e.key === "Enter") load(); });
   load();
 })();

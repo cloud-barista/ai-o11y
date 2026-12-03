@@ -77,6 +77,31 @@ func TestHealthRoutes(t *testing.T) {
 	}
 }
 
+func TestTopologyLinkFollowsDownEnd(t *testing.T) {
+	store := checked(t)
+	at := time.Date(2026, 12, 2, 0, 0, 5, 0, time.UTC)
+	w := "write:http://receive-1:19291/v1/metrics"
+	// The node check finds the write address down before the VM check runs
+	// again: the saved link still says up.
+	if err := store.Apply(context.Background(), []health.Row{
+		{ID: w, Kind: monitoring.ComponentWrite, Name: "http://receive-1:19291/v1/metrics", Status: monitoring.StatusDown, Since: at, CheckedAt: at},
+	}, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	s := newTestServer(t, Deps{Targets: fleet(), Health: store})
+	code, body := call(t, s, http.MethodGet, "/topology", "")
+	if code != http.StatusOK {
+		t.Fatalf("topology: %d %s", code, body)
+	}
+	var topo model.TopologyResp
+	if err := json.Unmarshal([]byte(body), &topo); err != nil {
+		t.Fatal(err)
+	}
+	if len(topo.Links) != 1 || topo.Links[0].Status != "down" || topo.Links[0].Reason != "an end is down" {
+		t.Errorf("links = %+v, want the link down with its end", topo.Links)
+	}
+}
+
 func TestHealthRoutesUnavailable(t *testing.T) {
 	s := newTestServer(t, Deps{Targets: fleet()})
 	if code, _ := call(t, s, http.MethodGet, "/topology", ""); code != http.StatusServiceUnavailable {

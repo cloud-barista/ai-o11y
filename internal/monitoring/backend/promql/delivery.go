@@ -43,6 +43,11 @@ const (
 // added up: five collection intervals.
 const DeliveryWindow = 150 * time.Second
 
+// RecentWindow is the short window the same counts are also added up over,
+// so a write address the collector stopped sending to shows within it:
+// two and a half collection intervals, which always hold two readings.
+const RecentWindow = 75 * time.Second
+
 // increase is how much a counter grew over window.
 func increase(v *parser.VectorSelector, window time.Duration) parser.Expr {
 	return &parser.Call{
@@ -59,21 +64,23 @@ func lastSample(metric string) parser.Expr {
 // deliveryQueries are the queries Deliveries runs. Each is one query over
 // every VM, so a health check costs the same few queries however many VMs
 // there are.
-func deliveryQueries() (last map[string]parser.Expr, sent, failed, queue parser.Expr) {
+func deliveryQueries() (last map[string]parser.Expr, sent, failed, recentSent, recentFailed, queue parser.Expr) {
 	last = map[string]parser.Expr{}
 	for c, metric := range presence {
 		last[c] = lastSample(metric())
 	}
 	sent = sumBy(increase(sel(selfSent), DeliveryWindow), entity, labelServerAddress, labelServerPort)
 	failed = sumBy(increase(sel(selfFailed), DeliveryWindow), entity, labelServerAddress, labelServerPort)
+	recentSent = sumBy(increase(sel(selfSent), RecentWindow), entity, labelServerAddress, labelServerPort)
+	recentFailed = sumBy(increase(sel(selfFailed), RecentWindow), entity, labelServerAddress, labelServerPort)
 	queue = maxBy(sel(selfQueue), entity)
-	return last, sent, failed, queue
+	return last, sent, failed, recentSent, recentFailed, queue
 }
 
 // Deliveries reports, per VM the storage holds a sample of, when each of its
 // collectors last sent and what the collector counted of its own sending.
 func (e *Engine) Deliveries(ctx context.Context) ([]monitoring.Delivery, error) {
-	last, sent, failed, queue := deliveryQueries()
+	last, sent, failed, recentSent, recentFailed, queue := deliveryQueries()
 	byID := map[string]*monitoring.Delivery{}
 	get := func(id string) *monitoring.Delivery {
 		d, ok := byID[id]
@@ -105,7 +112,8 @@ func (e *Engine) Deliveries(ctx context.Context) ([]monitoring.Delivery, error) 
 	}
 
 	writes := map[string]map[string]*monitoring.WriteDelivery{}
-	add := func(series []monitoring.Series, failed bool) {
+	// add puts series into the counts set picks.
+	add := func(series []monitoring.Series, set func(w *monitoring.WriteDelivery, v float64)) {
 		for _, s := range series {
 			id := s.Labels[entity]
 			v, ok := sampleValue(s)
@@ -123,22 +131,24 @@ func (e *Engine) Deliveries(ctx context.Context) ([]monitoring.Delivery, error) 
 				w = &monitoring.WriteDelivery{Address: addr}
 				writes[id][addr] = w
 			}
-			if failed {
-				w.Failed += v
-			} else {
-				w.Sent += v
-			}
+			set(w, v)
 		}
 	}
-	series, err := run(sent)
-	if err != nil {
-		return nil, err
+	for _, q := range []struct {
+		expr parser.Expr
+		set  func(w *monitoring.WriteDelivery, v float64)
+	}{
+		{sent, func(w *monitoring.WriteDelivery, v float64) { w.Sent += v }},
+		{failed, func(w *monitoring.WriteDelivery, v float64) { w.Failed += v }},
+		{recentSent, func(w *monitoring.WriteDelivery, v float64) { w.RecentSent += v; w.Recent = true }},
+		{recentFailed, func(w *monitoring.WriteDelivery, v float64) { w.RecentFailed += v; w.Recent = true }},
+	} {
+		series, err := run(q.expr)
+		if err != nil {
+			return nil, err
+		}
+		add(series, q.set)
 	}
-	add(series, false)
-	if series, err = run(failed); err != nil {
-		return nil, err
-	}
-	add(series, true)
 	for id, ws := range writes {
 		d := get(id)
 		for _, addr := range slices.Sorted(maps.Keys(ws)) {
@@ -146,7 +156,8 @@ func (e *Engine) Deliveries(ctx context.Context) ([]monitoring.Delivery, error) 
 		}
 	}
 
-	if series, err = run(queue); err != nil {
+	series, err := run(queue)
+	if err != nil {
 		return nil, err
 	}
 	for _, s := range series {

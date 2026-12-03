@@ -99,10 +99,13 @@ type Event struct {
 	Reason string
 }
 
-// Point is a node's rate of received samples at a time.
+// Point is a node's rate of received samples at a time. Gap marks a check
+// that could not read the node's counter: the picture breaks its line there
+// instead of joining the readings on either side, and the judgements skip it.
 type Point struct {
 	T    time.Time
 	Rate float64
+	Gap  bool
 }
 
 // LinkID is the row ID of the link from one component to another.
@@ -130,6 +133,11 @@ type Checker struct {
 	ForgetAfter    time.Duration
 	RecoveryWindow time.Duration
 	History        time.Duration
+	// Failover says collectors use the write addresses in order, the next
+	// only while the ones before it fail (the "failover" write mode): a later
+	// address a collector sends nothing to is then a standby link, not a
+	// broken one.
+	Failover bool
 	// Now is the clock; nil is time.Now.
 	Now func() time.Time
 
@@ -142,6 +150,11 @@ type Checker struct {
 	// address, by component ID; nil until the VM check has run.
 	sends    map[string]sendCount
 	sendsErr string
+	// priority is each configured write address' place in the order
+	// collectors use them, 0 first.
+	priority map[string]int
+	// writeDown are the write addresses the node check last found down.
+	writeDown map[string]bool
 	// recovering are the nodes that came back, watched for backfill.
 	recovering map[string]recovery
 	// downs are each node's usual rate and last counter reading when it went
@@ -158,7 +171,54 @@ type reading struct {
 	v float64
 }
 
-type sendCount struct{ sent, failed float64 }
+// sendCount adds up what collectors reported sending to one write address:
+// over the window, and over the recent window when the storage had it.
+type sendCount struct {
+	sent, failed             float64
+	recentSent, recentFailed float64
+	recent                   bool
+}
+
+func (s *sendCount) add(w monitoring.WriteDelivery) {
+	s.sent += w.Sent
+	s.failed += w.Failed
+	if w.Recent {
+		s.recentSent += w.RecentSent
+		s.recentFailed += w.RecentFailed
+		s.recent = true
+	}
+}
+
+// rate is the samples per second sent, over the recent window when known.
+func (s sendCount) rate() float64 {
+	if s.recent {
+		return s.recentSent / promql.RecentWindow.Seconds()
+	}
+	return s.sent / promql.DeliveryWindow.Seconds()
+}
+
+// state is the sending's state, from the recent counts when known so a stop
+// shows soon. Nothing sent recently is a standby for a later address in
+// failover order, otherwise down; priority is -1 for an address ai-o11y is
+// not configured with.
+func (s sendCount) state(failover bool, priority int) (monitoring.Status, string) {
+	if !s.recent {
+		return sendStatus(s.sent, s.failed)
+	}
+	st, reason := sendStatus(s.recentSent, s.recentFailed)
+	switch {
+	case st != monitoring.StatusUnknown || priority < 0:
+		return st, reason
+	case failover && priority > 0:
+		return monitoring.StatusStandby, standbyReason(priority)
+	default:
+		return monitoring.StatusDown, fmt.Sprintf("nothing sent in the last %s", promql.RecentWindow)
+	}
+}
+
+func standbyReason(priority int) string {
+	return fmt.Sprintf("standby: failover order %d, used while the ones before it fail", priority+1)
+}
 
 type down struct {
 	usual float64
@@ -235,6 +295,9 @@ func (c *Checker) CheckNodes(ctx context.Context) error {
 		if rate, ok := c.record(comp.ID, at, comp.Ingested); ok {
 			comp.Detail["ingest_rate"] = strconv.FormatFloat(rate, 'f', 1, 64) + "/s"
 		}
+		if comp.Kind == monitoring.ComponentWrite && comp.Ingested == nil {
+			c.markWrite(comp.ID, at, comp.Status == monitoring.StatusDown)
+		}
 		if comp.DataNode && comp.Status == monitoring.StatusUp {
 			if reason := c.arriving(comp.ID, at); reason != "" {
 				comp.Status, comp.Reason = monitoring.StatusDown, reason
@@ -290,6 +353,20 @@ func (c *Checker) save(ctx context.Context, source string, found []Row, at time.
 	return c.Store.Apply(ctx, rows, remove, events)
 }
 
+// markWrite notes whether a write address drawn from the collectors' sends
+// is down, and breaks its line at once when it is: the sends come only with
+// the VM check and lag the window behind.
+func (c *Checker) markWrite(id string, at time.Time, isDown bool) {
+	if c.writeDown == nil {
+		c.writeDown = map[string]bool{}
+	}
+	c.writeDown[id] = isDown
+	if isDown && len(c.rates[id]) > 0 {
+		keep := at.Add(-or(c.History, DefaultHistory))
+		c.rates[id] = append(trimPoints(c.rates[id], keep), Point{T: at, Gap: true})
+	}
+}
+
 // record keeps a component's counter reading and returns its current rate.
 func (c *Checker) record(id string, at time.Time, v *float64) (float64, bool) {
 	if c.counters == nil {
@@ -300,7 +377,14 @@ func (c *Checker) record(id string, at time.Time, v *float64) (float64, bool) {
 	}
 	keep := at.Add(-or(c.History, DefaultHistory))
 	if v == nil {
+		// Only a component whose counter was read before gets a gap. A write
+		// address has no counter: its series is what the collectors sent,
+		// kept by the VM check.
+		had := len(c.counters[id]) > 0
 		c.counters[id] = trimReadings(c.counters[id], keep)
+		if had {
+			c.rates[id] = append(trimPoints(c.rates[id], keep), Point{T: at, Gap: true})
+		}
 		return 0, false
 	}
 	rs := append(trimReadings(c.counters[id], keep), reading{at, *v})
@@ -313,7 +397,7 @@ func (c *Checker) record(id string, at time.Time, v *float64) (float64, bool) {
 	c.counters[id] = rs
 	rate, ok := rateOver(rs, at, or(c.IngestWindow, DefaultIngestWindow))
 	if ok {
-		c.rates[id] = append(trimPoints(c.rates[id], keep), Point{at, rate})
+		c.rates[id] = append(trimPoints(c.rates[id], keep), Point{T: at, Rate: rate})
 	}
 	return rate, ok
 }
@@ -349,7 +433,7 @@ func (c *Checker) usualRate(id string, at time.Time) (float64, bool) {
 	var sum float64
 	var n int
 	for _, p := range c.rates[id] {
-		if p.T.After(at.Add(-baselineSpan)) && !p.T.After(at.Add(-window)) {
+		if !p.Gap && p.T.After(at.Add(-baselineSpan)) && !p.T.After(at.Add(-window)) {
 			sum += p.Rate
 			n++
 		}
@@ -364,7 +448,7 @@ func (c *Checker) usualRate(id string, at time.Time) (float64, bool) {
 // they do or it cannot be told yet.
 func (c *Checker) arriving(id string, at time.Time) string {
 	pts := c.rates[id]
-	if len(pts) == 0 || !pts[len(pts)-1].T.Equal(at) {
+	if len(pts) == 0 || pts[len(pts)-1].Gap || !pts[len(pts)-1].T.Equal(at) {
 		return ""
 	}
 	// Until the readings since the counter started cover a whole window (at
@@ -477,9 +561,16 @@ func (c *Checker) sendState(id string) (monitoring.Status, string) {
 	case c.sendsErr != "":
 		return monitoring.StatusUnknown, "storage did not answer: " + c.sendsErr
 	case !ok:
+		if p, ok := c.priority[id]; ok && c.Failover && p > 0 {
+			return monitoring.StatusStandby, standbyReason(p)
+		}
 		return monitoring.StatusUnknown, "no collector reports sending to it"
 	default:
-		return sendStatus(s.sent, s.failed)
+		p, ok := c.priority[id]
+		if !ok {
+			p = -1
+		}
+		return s.state(c.Failover, p)
 	}
 }
 
@@ -496,8 +587,20 @@ func (c *Checker) findVMs(ctx context.Context, at time.Time) ([]Row, error) {
 	var rows []Row
 	// Write addresses, by the host and port collectors name them by.
 	writes := map[string]string{}
-	for _, e := range c.Backend.WriteEndpoints() {
-		writes[hostPort(e.URL)] = monitoring.ComponentID(monitoring.ComponentWrite, e.URL)
+	// The configured ones, in the order collectors use them.
+	var order []string
+	priority := map[string]int{}
+	for i, e := range c.Backend.WriteEndpoints() {
+		addr := hostPort(e.URL)
+		writes[addr] = monitoring.ComponentID(monitoring.ComponentWrite, e.URL)
+		order = append(order, addr)
+		priority[writes[addr]] = i
+	}
+	prio := func(id string) int {
+		if p, ok := priority[id]; ok {
+			return p
+		}
+		return -1
 	}
 	sends := map[string]sendCount{}
 
@@ -530,6 +633,7 @@ func (c *Checker) findVMs(ctx context.Context, at time.Time) ([]Row, error) {
 		if len(d.Writes) == 0 && len(d.LastSeen) > 0 {
 			vm.Detail["sending"] = "not reported (collector configuration older than the health check)"
 		}
+		reported := map[string]bool{}
 		for _, w := range d.Writes {
 			id, ok := writes[w.Address]
 			if !ok {
@@ -545,19 +649,33 @@ func (c *Checker) findVMs(ctx context.Context, at time.Time) ([]Row, error) {
 				})
 			}
 			s := sends[id]
-			s.sent += w.Sent
-			s.failed += w.Failed
+			s.add(w)
 			sends[id] = s
+			var one sendCount
+			one.add(w)
 			link := Row{ID: LinkID(vm.ID, id), Kind: KindLink, From: vm.ID, To: id, Source: SourceVM, CheckedAt: at}
-			link.Status, link.Reason = sendStatus(w.Sent, w.Failed)
+			link.Status, link.Reason = one.state(c.Failover, prio(id))
 			rows = append(rows, link)
+			reported[w.Address] = true
+		}
+		// A collector counts nothing for an address it never sent to, such
+		// as a later one in failover order: shown as the standby it is.
+		if c.Failover && len(d.Writes) > 0 {
+			for i, addr := range order {
+				if i == 0 || reported[addr] {
+					continue
+				}
+				rows = append(rows, Row{
+					ID: LinkID(vm.ID, writes[addr]), Kind: KindLink, From: vm.ID, To: writes[addr], Source: SourceVM, CheckedAt: at,
+					Status: monitoring.StatusStandby, Reason: standbyReason(i),
+				})
+			}
 		}
 		rows = append(rows, vm)
 	}
 	for i := range rows {
 		if rows[i].Kind == monitoring.ComponentWrite {
-			s := sends[rows[i].ID]
-			rows[i].Status, rows[i].Reason = sendStatus(s.sent, s.failed)
+			rows[i].Status, rows[i].Reason = sends[rows[i].ID].state(c.Failover, prio(rows[i].ID))
 		}
 	}
 
@@ -567,9 +685,9 @@ func (c *Checker) findVMs(ctx context.Context, at time.Time) ([]Row, error) {
 		c.sends, c.sendsErr = nil, derr.Error()
 		return rows, nil
 	}
-	c.sends, c.sendsErr = sends, ""
+	c.sends, c.sendsErr, c.priority = sends, "", priority
 	// A write address with no counter of its own is drawn from what the
-	// collectors sent to it.
+	// collectors sent to it; nothing while the node check finds it down.
 	if c.rates == nil {
 		c.counters, c.rates = map[string][]reading{}, map[string][]Point{}
 	}
@@ -578,7 +696,11 @@ func (c *Checker) findVMs(ctx context.Context, at time.Time) ([]Row, error) {
 		if len(c.counters[id]) > 0 {
 			continue
 		}
-		c.rates[id] = append(trimPoints(c.rates[id], keep), Point{at, sends[id].sent / promql.DeliveryWindow.Seconds()})
+		p := Point{T: at, Rate: sends[id].rate()}
+		if c.writeDown[id] {
+			p = Point{T: at, Gap: true}
+		}
+		c.rates[id] = append(trimPoints(c.rates[id], keep), p)
 	}
 	return rows, nil
 }

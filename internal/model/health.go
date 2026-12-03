@@ -36,10 +36,12 @@ type ComponentStatus struct {
 	Rates []RatePoint `json:"rates,omitempty"`
 }
 
-// RatePoint is a rate of received samples per second at a time.
+// RatePoint is a rate of received samples per second at a time. Gap marks
+// a check that could not read the component: there is no value for it.
 type RatePoint struct {
-	T time.Time `json:"t"`
-	V float64   `json:"v" example:"18.2"`
+	T   time.Time `json:"t"`
+	V   float64   `json:"v" example:"18.2"`
+	Gap bool      `json:"gap,omitempty"`
 }
 
 // HealthEvent is a change of a component's or link's status, or the verdict
@@ -59,7 +61,9 @@ type HealthEvent struct {
 type LinkStatus struct {
 	From   string    `json:"from" example:"vm:node-uid-1"`
 	To     string    `json:"to" example:"write:http://thanos-receive:19291/api/v1/otlp/v1/metrics"`
-	Status string    `json:"status" example:"up" enums:"up,down,unknown"`
+	// Status standby is a write address a collector keeps in reserve: in
+	// failover order after the one it sends to, used while that one fails.
+	Status string    `json:"status" example:"up" enums:"up,down,unknown,standby"`
 	Reason string    `json:"reason,omitempty"`
 	Since  time.Time `json:"since"`
 }

@@ -1505,11 +1505,13 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "status": {
+                    "description": "Status standby is a write address a collector keeps in reserve: in\nfailover order after the one it sends to, used while that one fails.",
                     "type": "string",
                     "enum": [
                         "up",
                         "down",
-                        "unknown"
+                        "unknown",
+                        "standby"
                     ],
                     "example": "up"
                 },
@@ -1598,6 +1600,9 @@ const docTemplate = `{
         "model.RatePoint": {
             "type": "object",
             "properties": {
+                "gap": {
+                    "type": "boolean"
+                },
                 "t": {
                     "type": "string"
                 },

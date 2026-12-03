@@ -192,6 +192,122 @@ func TestIngestJudgement(t *testing.T) {
 	}
 }
 
+func TestRateGapWhileDown(t *testing.T) {
+	r := newNodeRun(t)
+	for range 20 {
+		r.step(90, true)
+	}
+	for range 3 {
+		r.step(0, false)
+	}
+	pts := r.c.Series()[nodeID]
+	if len(pts) < 3 {
+		t.Fatalf("series = %v", pts)
+	}
+	for _, p := range pts[len(pts)-3:] {
+		if !p.Gap {
+			t.Fatalf("a check that could not read the node kept a value: %v", pts[len(pts)-3:])
+		}
+	}
+	// The gaps are not counted as a usual rate of zero.
+	if u, ok := r.c.usualRate(nodeID, r.now); !ok || u < 17 {
+		t.Fatalf("usual rate = %v %v", u, ok)
+	}
+	row := r.step(90, true)
+	if row.Status != monitoring.StatusUp {
+		t.Fatalf("node back = %q %q", row.Status, row.Reason)
+	}
+}
+
+func TestFailoverLinks(t *testing.T) {
+	recent := func(sent, failed float64) monitoring.WriteDelivery {
+		return monitoring.WriteDelivery{Sent: 900, RecentSent: sent, RecentFailed: failed, Recent: true}
+	}
+	seen := map[string]time.Time{monitoring.CollectorHostmetrics: t0.Add(-20 * time.Second)}
+	steady, failing := recent(300, 0), recent(0, 40)
+	steady.Address, failing.Address = "receive-1:19291", "receive-1:19291"
+	later := recent(300, 0)
+	later.Address = "receive-2:19291"
+	b := &fakeBackend{
+		write: []monitoring.Endpoint{{URL: writeA}, {URL: writeB}},
+		deliveries: []monitoring.Delivery{
+			// Sends to the first only: the second is its standby.
+			{EntityID: "a", LastSeen: seen, Writes: []monitoring.WriteDelivery{steady}},
+			// The first stopped taking samples within the recent window,
+			// though the longer window still counts what it took before.
+			{EntityID: "b", LastSeen: seen, Writes: []monitoring.WriteDelivery{failing, later}},
+		},
+	}
+	store := &MemStore{}
+	c := &Checker{Backend: b, Targets: &fakeTargets{ids: []string{"a", "b"}}, Store: store, Now: func() time.Time { return t0 }, Failover: true}
+	if err := c.CheckVMs(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	rows := byID(t, store)
+	for id, want := range map[string]monitoring.Status{
+		LinkID("vm:a", "write:"+writeA): monitoring.StatusUp,
+		LinkID("vm:a", "write:"+writeB): monitoring.StatusStandby,
+		LinkID("vm:b", "write:"+writeA): monitoring.StatusDown,
+		LinkID("vm:b", "write:"+writeB): monitoring.StatusUp,
+	} {
+		if got := rows[id].Status; got != want {
+			t.Errorf("%s = %q, want %q (%s)", id, got, want, rows[id].Reason)
+		}
+	}
+	// Without failover order a silent address is not a standby.
+	c.Failover = false
+	b.deliveries[0].Writes = []monitoring.WriteDelivery{steady, {Address: "receive-2:19291", Sent: 5, Recent: true}}
+	if err := c.CheckVMs(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := byID(t, store)[LinkID("vm:a", "write:"+writeB)].Status; got != monitoring.StatusDown {
+		t.Errorf("silent address in write-all mode = %q, want down", got)
+	}
+}
+
+func TestWriteDownBreaksLine(t *testing.T) {
+	b := &fakeBackend{
+		write: []monitoring.Endpoint{{URL: writeA}},
+		deliveries: []monitoring.Delivery{{EntityID: "a", LastSeen: map[string]time.Time{monitoring.CollectorHostmetrics: t0},
+			Writes: []monitoring.WriteDelivery{{Address: "receive-1:19291", Sent: 900, RecentSent: 300, Recent: true}}}},
+	}
+	now := t0
+	c := &Checker{Backend: b, Targets: &fakeTargets{ids: []string{"a"}}, Store: &MemStore{}, Now: func() time.Time { return now }}
+	if err := c.CheckVMs(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	id := "write:" + writeA
+	if pts := c.Series()[id]; len(pts) != 1 || pts[0].Gap || pts[0].Rate != 4 {
+		t.Fatalf("series = %v, want 300 over 75s", pts)
+	}
+	b.health = monitoring.BackendHealth{Components: []monitoring.Component{
+		{ID: id, Kind: monitoring.ComponentWrite, Name: writeA, Configured: true, Checked: true, Status: monitoring.StatusDown},
+	}}
+	now = now.Add(5 * time.Second)
+	if err := c.CheckNodes(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(25 * time.Second)
+	if err := c.CheckVMs(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	pts := c.Series()[id]
+	if len(pts) != 3 || !pts[1].Gap || !pts[2].Gap {
+		t.Fatalf("series = %v, want the line broken from the node check on", pts)
+	}
+}
+
+func TestNoGapWithoutCounter(t *testing.T) {
+	c := &Checker{}
+	at := time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC)
+	c.counters = map[string][]reading{}
+	c.rates = map[string][]Point{"write:a": {{T: at, Rate: 3}}}
+	c.record("write:a", at.Add(5*time.Second), nil)
+	if pts := c.rates["write:a"]; len(pts) != 1 || pts[0].Gap {
+		t.Fatalf("write address series = %v", pts)
+	}
+}
+
 func TestRecoveryVerdict(t *testing.T) {
 	for _, tc := range []struct {
 		name     string

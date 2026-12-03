@@ -66,12 +66,27 @@ func (h *handler) loadHealth(c echo.Context) (snapshot, bool, error) {
 			Since: r.Since, CheckedAt: r.CheckedAt, Detail: r.Detail,
 		}
 		for _, p := range series[r.ID] {
-			n.Rates = append(n.Rates, model.RatePoint{T: p.T, V: p.Rate})
+			n.Rates = append(n.Rates, model.RatePoint{T: p.T, V: p.Rate, Gap: p.Gap})
 		}
 		if name := names[r.ID]; name != "" {
 			n.Name = name
 		}
 		s.nodes = append(s.nodes, n)
+	}
+	// A link is down while an end of it is. The checks run on their own
+	// intervals: a link the slower one saved as up follows a component the
+	// faster one found down at once.
+	status := map[string]string{}
+	for _, n := range s.nodes {
+		status[n.ID] = n.Status
+	}
+	for i, l := range s.links {
+		if l.Status == string(monitoring.StatusDown) {
+			continue
+		}
+		if status[l.From] == string(monitoring.StatusDown) || status[l.To] == string(monitoring.StatusDown) {
+			s.links[i].Status, s.links[i].Reason = string(monitoring.StatusDown), "an end is down"
+		}
 	}
 	order := map[string]int{
 		monitoring.ComponentVM: 0, monitoring.ComponentWrite: 1, monitoring.ComponentRelay: 2, monitoring.ComponentStore: 3,

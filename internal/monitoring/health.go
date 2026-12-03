@@ -11,6 +11,9 @@ const (
 	// StatusUnknown is a component nothing could be learned about, such as
 	// one behind a query address that could not be reached.
 	StatusUnknown Status = "unknown"
+	// StatusStandby is a link a collector keeps in reserve: a write address
+	// it sends to only while the ones before it fail. Links only.
+	StatusStandby Status = "standby"
 )
 
 // Component kinds of the topology: the columns of the picture, in the order
@@ -113,4 +116,9 @@ type WriteDelivery struct {
 	// Sent and Failed are data points sent and refused over the window.
 	Sent   float64
 	Failed float64
+	// RecentSent and RecentFailed are the same over the recent window, so a
+	// stop shows soon; Recent says the storage had them.
+	RecentSent   float64
+	RecentFailed float64
+	Recent       bool
 }

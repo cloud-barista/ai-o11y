@@ -73,8 +73,13 @@ func TestDeliveries(t *testing.T) {
 			t.Errorf("write %d = %+v, want %+v", i, g, w)
 		}
 	}
-	if runner.calls.Load() != int64(len(presence)+3) {
-		t.Errorf("queries = %d, want %d: one per collector and three for the collector's own metrics", runner.calls.Load(), len(presence)+3)
+	for _, w := range a.Writes {
+		if !w.Recent {
+			t.Errorf("write %s has no recent counts", w.Address)
+		}
+	}
+	if runner.calls.Load() != int64(len(presence)+5) {
+		t.Errorf("queries = %d, want %d: one per collector and five for the collector's own metrics", runner.calls.Load(), len(presence)+5)
 	}
 }
 
