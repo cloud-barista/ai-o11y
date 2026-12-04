@@ -19,6 +19,9 @@ Rules, checked by tests:
 - every catalog field is bound once, and every computed field has its
   expression (`LoadBindings`);
 - no Go source here holds PromQL as text (`TestNoPromQLText`);
+- no computed source holds a stored label as text, and every `pick_labels`
+  key is picked by some computed field (`TestNoStoredLabelText`,
+  `TestPickLabelsUsed`);
 - every stored hostmetrics metric read here is sent by the collector
   (`collector.TestScrapersCoverBindings`);
 - the rendered queries are pinned in `testdata/render.golden.json`

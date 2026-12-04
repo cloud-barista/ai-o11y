@@ -239,11 +239,11 @@ func TestLoadBindingsChecks(t *testing.T) {
 	}
 }
 
-// TestNoSubTargetLabelText: computed expressions name sub-targets by kind and
+// TestNoStoredLabelText: computed expressions name sub-targets by kind and
 // the labels they pick a series by by key, and take the stored labels from
 // bindings.yaml targets and pick_labels, so no computed source holds a label
 // either gives as a string literal.
-func TestNoSubTargetLabelText(t *testing.T) {
+func TestNoStoredLabelText(t *testing.T) {
 	cat, err := catalog.Load()
 	if err != nil {
 		t.Fatal(err)
@@ -292,6 +292,27 @@ func TestNoSubTargetLabelText(t *testing.T) {
 			}
 			return true
 		})
+	}
+}
+
+// TestPickLabelsUsed: every pick_labels key is one a computed field picks a
+// series by, so a key left behind after its fields change is noticed.
+func TestPickLabelsUsed(t *testing.T) {
+	r := testRenderer(t)
+	used := map[string]bool{}
+	lbl := r.Bindings.lookup()
+	pick := lbl.pickLabel
+	lbl.pickLabel = func(key string) string {
+		used[key] = true
+		return pick(key)
+	}
+	for _, fn := range computed {
+		fn(lbl)
+	}
+	for key := range r.Bindings.pickLabels {
+		if !used[key] {
+			t.Errorf("bindings.yaml: pick_labels key %s is not picked by any computed field", key)
+		}
 	}
 }
 
