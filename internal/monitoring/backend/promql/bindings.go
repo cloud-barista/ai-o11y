@@ -34,6 +34,16 @@ const (
 	bindUnsupported = "unsupported"
 )
 
+// Keys of bindings.yaml pick_labels: the labels computed fields pick a series
+// of a set by its value, such as memory.used by state="used". Computed
+// expressions name these keys; pick_labels gives the stored label of each.
+const (
+	byState     = "state"
+	byStatus    = "status"
+	byDirection = "direction"
+	byMIG       = "mig"
+)
+
 type binding struct {
 	Type      string `yaml:"type"`
 	Collector string `yaml:"collector"`
@@ -42,20 +52,23 @@ type binding struct {
 }
 
 type bindingFile struct {
-	Targets map[string]string  `yaml:"targets"`
-	Fields  map[string]binding `yaml:"fields"`
+	Targets    map[string]string  `yaml:"targets"`
+	PickLabels map[string]string  `yaml:"pick_labels"`
+	Fields     map[string]binding `yaml:"fields"`
 }
 
 // Bindings say how every catalog field is filled in this storage family.
 type Bindings struct {
-	targets map[string]string
-	fields  map[string]binding
+	targets    map[string]string
+	pickLabels map[string]string
+	fields     map[string]binding
 }
 
 // LoadBindings reads bindings.yaml, checks it against bindings.schema.json
 // and against cat: every catalog field is bound once, every computed field has
 // its expression and every expression its field, and every sub-target kind a
-// field uses has a label.
+// field or a computed expression uses, and every pick label key a computed
+// expression uses, has a label.
 func LoadBindings(cat monitoring.FieldCatalog) (*Bindings, error) {
 	data, err := bindingFiles.ReadFile("bindings.yaml")
 	if err != nil {
@@ -72,7 +85,7 @@ func LoadBindings(cat monitoring.FieldCatalog) (*Bindings, error) {
 	if err := yaml.Unmarshal(data, &file); err != nil {
 		return nil, fmt.Errorf("bindings.yaml: %w", err)
 	}
-	b := &Bindings{targets: file.Targets, fields: file.Fields}
+	b := &Bindings{targets: file.Targets, pickLabels: file.PickLabels, fields: file.Fields}
 	return b, b.check(cat)
 }
 
@@ -117,7 +130,12 @@ func (b *Bindings) check(cat monitoring.FieldCatalog) error {
 				return fmt.Errorf("bindings.yaml: field %s is per %s, which targets gives no label", f.Name, kind)
 			}
 		}
-		_, has := computed[f.Name]
+		fn, has := computed[f.Name]
+		if has {
+			if err := b.checkComputed(f.Name, fn); err != nil {
+				return err
+			}
+		}
 		switch {
 		case bd.Type == bindComputed && !has:
 			return fmt.Errorf("field %s is computed but has no expression in computed_*.go", f.Name)
@@ -136,6 +154,57 @@ func (b *Bindings) check(cat monitoring.FieldCatalog) error {
 		}
 	}
 	return nil
+}
+
+// checkComputed builds the expressions of computed field name and fails if
+// they name a sub-target kind targets gives no label for, or a pick label key
+// pick_labels gives no label for.
+func (b *Bindings) checkComputed(name string, fn computedFn) error {
+	var kinds, keys []string
+	record := func(from func(string) (string, bool), missing *[]string) func(string) string {
+		return func(k string) string {
+			l, ok := from(k)
+			if !ok && !slices.Contains(*missing, k) {
+				*missing = append(*missing, k)
+			}
+			return l
+		}
+	}
+	fn(lookup{target: record(b.label, &kinds), pickLabel: record(b.pickLabel, &keys)})
+	if len(kinds) > 0 {
+		return fmt.Errorf("bindings.yaml: computed field %s is per %v, which targets gives no label", name, kinds)
+	}
+	if len(keys) > 0 {
+		return fmt.Errorf("bindings.yaml: computed field %s picks by %v, which pick_labels gives no label", name, keys)
+	}
+	return nil
+}
+
+// lookup is the stored labels for computed expressions. LoadBindings has
+// checked every kind and key they use has one, so a missing label is a bug.
+func (b *Bindings) lookup() lookup {
+	return lookup{
+		target: func(kind string) string {
+			l, ok := b.label(kind)
+			if !ok {
+				panic("bindings.yaml: targets gives no label for sub-target kind " + kind)
+			}
+			return l
+		},
+		pickLabel: func(key string) string {
+			l, ok := b.pickLabel(key)
+			if !ok {
+				panic("bindings.yaml: pick_labels gives no label for key " + key)
+			}
+			return l
+		},
+	}
+}
+
+// pickLabel is the stored label of a pick label key.
+func (b *Bindings) pickLabel(key string) (string, bool) {
+	l, ok := b.pickLabels[key]
+	return l, ok && l != ""
 }
 
 // label is the stored label of a sub-target kind.
@@ -175,7 +244,7 @@ func (b *Bindings) Providers(field string) []string {
 	case bindSingle:
 		return []string{bd.Collector}
 	case bindComputed:
-		return slices.Sorted(maps.Keys(computed[field]()))
+		return slices.Sorted(maps.Keys(computed[field](b.lookup())))
 	default:
 		return nil
 	}
@@ -197,7 +266,7 @@ func (b *Bindings) bases(f monitoring.Field) (map[string]parser.Expr, error) {
 		}
 		return map[string]parser.Expr{bd.Collector: sumBy(v, b.groupLabels(f)...)}, nil
 	case bindComputed:
-		return computed[f.Name](), nil
+		return computed[f.Name](b.lookup()), nil
 	default:
 		return nil, fmt.Errorf("field %s is not supported: %s", f.Name, bd.Reason)
 	}
