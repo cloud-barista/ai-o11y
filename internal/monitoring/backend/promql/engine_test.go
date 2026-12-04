@@ -6,6 +6,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"maps"
 	"math"
 	"path/filepath"
 	"regexp"
@@ -235,5 +236,106 @@ func TestLoadBindingsChecks(t *testing.T) {
 	}
 	if _, err := LoadBindings(extra); err == nil || !strings.Contains(err.Error(), "cpu.new is not bound") {
 		t.Errorf("unbound field: %v", err)
+	}
+}
+
+// TestNoSubTargetLabelText: computed expressions name sub-targets by kind and
+// take their labels from bindings.yaml targets, so no computed source holds a
+// label targets gives as a string literal.
+func TestNoSubTargetLabelText(t *testing.T) {
+	cat, err := catalog.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := LoadBindings(cat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored := map[string]string{}
+	for kind, l := range b.targets {
+		stored[l] = kind
+	}
+	if len(stored) == 0 {
+		t.Fatal("bindings.yaml gives no sub-target labels")
+	}
+	files, err := filepath.Glob("computed*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) == 0 {
+		t.Fatal("no computed*.go files")
+	}
+	fset := token.NewFileSet()
+	for _, name := range files {
+		if strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		f, err := parser.ParseFile(fset, name, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ast.Inspect(f, func(n ast.Node) bool {
+			lit, ok := n.(*ast.BasicLit)
+			if !ok || lit.Kind != token.STRING {
+				return true
+			}
+			s, err := strconv.Unquote(lit.Value)
+			if kind, found := stored[s]; err == nil && found {
+				t.Errorf("%s: string literal %q is the stored label of %s; name the kind (monitoring.Target...) instead", fset.Position(lit.Pos()), s, kind)
+			}
+			return true
+		})
+	}
+}
+
+// TestTargetLabelChange: a sub-target label is written once, in targets, so
+// changing it there changes single and computed fields alike.
+func TestTargetLabelChange(t *testing.T) {
+	r := testRenderer(t)
+	changed := maps.Clone(r.Bindings.targets)
+	changed[monitoring.TargetDisk] = "disk_label_x"
+	r2 := Renderer{Catalog: r.Catalog, Bindings: &Bindings{targets: changed, fields: r.Bindings.fields}}
+	if err := r2.Bindings.check(r.Catalog); err != nil {
+		t.Fatal(err)
+	}
+	for field, typ := range map[string]string{"disk.io": bindSingle, "disk.io.read": bindComputed} {
+		if got := r.Bindings.fields[field].Type; got != typ {
+			t.Fatalf("%s is bound as %s, want %s", field, got, typ)
+		}
+		q := monitoring.QueryRequest{Field: field, Targets: targets("a", "b"), End: goldenEnd, Sub: map[string]string{monitoring.TargetDisk: "sda"}}
+		before, err := r.Render(q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		after, err := r2.Render(q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(before, "device") || strings.Contains(before, "disk_label_x") {
+			t.Errorf("%s with the built-in targets: %s", field, before)
+		}
+		if strings.Contains(after, "device") || !strings.Contains(after, "disk_label_x") {
+			t.Errorf("%s with disk: disk_label_x: %s, want only the new label", field, after)
+		}
+	}
+}
+
+// TestComputedKindWithoutLabel: a computed expression that names a sub-target
+// kind targets has no label for fails the bindings check.
+func TestComputedKindWithoutLabel(t *testing.T) {
+	cat, err := catalog.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := LoadBindings(cat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fn := hm(pick("system_memory_usage_bytes", "state", "used", "core"))
+	if err := b.checkComputed("memory.used", fn); err == nil || !strings.Contains(err.Error(), "core") {
+		t.Errorf("unknown kind: %v, want an error naming it", err)
+	}
+	if err := b.checkComputed("memory.used", computed["memory.used"]); err != nil {
+		t.Error(err)
 	}
 }

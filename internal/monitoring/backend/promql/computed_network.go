@@ -1,5 +1,7 @@
 package promql
 
+import "github.com/cloud-barista/ai-o11y/internal/monitoring"
+
 func init() {
 	fields := map[string]computedFn{}
 	for field, metric := range map[string]string{
@@ -9,7 +11,7 @@ func init() {
 		"network.dropped": "system_network_dropped_total",
 	} {
 		for _, d := range []string{"transmit", "receive"} {
-			fields[field+"."+d] = hm(pickRate(metric, "direction", d, "device"))
+			fields[field+"."+d] = hm(pickRate(metric, "direction", d, monitoring.TargetInterface))
 		}
 	}
 	register(fields)

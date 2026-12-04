@@ -1,15 +1,19 @@
 package promql
 
-import "github.com/prometheus/prometheus/promql/parser"
+import (
+	"github.com/prometheus/prometheus/promql/parser"
+
+	"github.com/cloud-barista/ai-o11y/internal/monitoring"
+)
 
 // perVM is the highest series of a metric per VM: one series per VM, kept as
 // it is.
-func perVM(metric string) func() parser.Expr {
-	return func() parser.Expr { return maxBy(sel(metric), entity) }
+func perVM(metric string) build {
+	return func(labelOf) parser.Expr { return maxBy(sel(metric), entity) }
 }
 
 func init() {
-	const procs, procLabel = "system_processes_count", "process_executable_name"
+	const procs = "system_processes_count"
 	register(map[string]computedFn{
 		"system.uptime":           hm(perVM("system_uptime_seconds")),
 		"system.load_average.1m":  hm(perVM("system_cpu_load_average_1m")),
@@ -23,8 +27,8 @@ func init() {
 		"process.count.blocked":  hm(pick(procs, "status", "blocked")),
 		"process.count.idle":     hm(pick(procs, "status", "idle")),
 		// hostmetrics reports a percentage (gopsutil MemoryPercent) under unit 1.
-		"process.memory.utilization": hm(func() parser.Expr {
-			return percent(sumBy(sel("process_memory_utilization_ratio"), entity, procLabel))
+		"process.memory.utilization": hm(func(lbl labelOf) parser.Expr {
+			return percent(sumBy(sel("process_memory_utilization_ratio"), keep(lbl, monitoring.TargetProcess)...))
 		}),
 	})
 }
