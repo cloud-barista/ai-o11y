@@ -4,7 +4,7 @@
   "title": "Prometheus-family bindings of the metric catalog",
   "type": "object",
   "additionalProperties": false,
-  "required": ["targets", "fields"],
+  "required": ["targets", "pick_labels", "fields"],
   "properties": {
     "targets": {
       "description": "The label stored series carry for each sub-target kind.",
@@ -17,6 +17,17 @@
         "gpu": {"type": "string", "minLength": 1},
         "mig": {"type": "string", "minLength": 1},
         "process": {"type": "string", "minLength": 1}
+      }
+    },
+    "pick_labels": {
+      "description": "The label stored series carry for each key computed fields pick a series by its value. Label names only; the values picked are in computed_<area>.go.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "state": {"type": "string", "minLength": 1},
+        "status": {"type": "string", "minLength": 1},
+        "direction": {"type": "string", "minLength": 1},
+        "mig": {"type": "string", "minLength": 1}
       }
     },
     "fields": {

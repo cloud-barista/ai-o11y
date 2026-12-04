@@ -240,8 +240,9 @@ func TestLoadBindingsChecks(t *testing.T) {
 }
 
 // TestNoSubTargetLabelText: computed expressions name sub-targets by kind and
-// take their labels from bindings.yaml targets, so no computed source holds a
-// label targets gives as a string literal.
+// the labels they pick a series by by key, and take the stored labels from
+// bindings.yaml targets and pick_labels, so no computed source holds a label
+// either gives as a string literal.
 func TestNoSubTargetLabelText(t *testing.T) {
 	cat, err := catalog.Load()
 	if err != nil {
@@ -253,10 +254,16 @@ func TestNoSubTargetLabelText(t *testing.T) {
 	}
 	stored := map[string]string{}
 	for kind, l := range b.targets {
-		stored[l] = kind
+		stored[l] = "sub-target kind " + kind + "; name the kind (monitoring.Target...)"
 	}
 	if len(stored) == 0 {
 		t.Fatal("bindings.yaml gives no sub-target labels")
+	}
+	for key, l := range b.pickLabels {
+		stored[l] = "pick label key " + key + "; name the key (byState and the others)"
+	}
+	if len(b.pickLabels) == 0 {
+		t.Fatal("bindings.yaml gives no pick labels")
 	}
 	files, err := filepath.Glob("computed*.go")
 	if err != nil {
@@ -280,8 +287,8 @@ func TestNoSubTargetLabelText(t *testing.T) {
 				return true
 			}
 			s, err := strconv.Unquote(lit.Value)
-			if kind, found := stored[s]; err == nil && found {
-				t.Errorf("%s: string literal %q is the stored label of %s; name the kind (monitoring.Target...) instead", fset.Position(lit.Pos()), s, kind)
+			if of, found := stored[s]; err == nil && found {
+				t.Errorf("%s: string literal %q is the stored label of %s instead", fset.Position(lit.Pos()), s, of)
 			}
 			return true
 		})
@@ -294,7 +301,7 @@ func TestTargetLabelChange(t *testing.T) {
 	r := testRenderer(t)
 	changed := maps.Clone(r.Bindings.targets)
 	changed[monitoring.TargetDisk] = "disk_label_x"
-	r2 := Renderer{Catalog: r.Catalog, Bindings: &Bindings{targets: changed, fields: r.Bindings.fields}}
+	r2 := Renderer{Catalog: r.Catalog, Bindings: &Bindings{targets: changed, pickLabels: r.Bindings.pickLabels, fields: r.Bindings.fields}}
 	if err := r2.Bindings.check(r.Catalog); err != nil {
 		t.Fatal(err)
 	}
@@ -331,11 +338,66 @@ func TestComputedKindWithoutLabel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fn := hm(pick("system_memory_usage_bytes", "state", "used", "core"))
+	fn := hm(pick("system_memory_usage_bytes", byState, "used", "core"))
 	if err := b.checkComputed("memory.used", fn); err == nil || !strings.Contains(err.Error(), "core") {
 		t.Errorf("unknown kind: %v, want an error naming it", err)
 	}
 	if err := b.checkComputed("memory.used", computed["memory.used"]); err != nil {
 		t.Error(err)
+	}
+}
+
+// TestPickLabelChange: the label a computed field picks a series by is written
+// once, in pick_labels, so changing it there changes the computed fields that
+// pick by it.
+func TestPickLabelChange(t *testing.T) {
+	r := testRenderer(t)
+	changed := maps.Clone(r.Bindings.pickLabels)
+	changed[byState] = "state_label_x"
+	r2 := Renderer{Catalog: r.Catalog, Bindings: &Bindings{targets: r.Bindings.targets, pickLabels: changed, fields: r.Bindings.fields}}
+	if err := r2.Bindings.check(r.Catalog); err != nil {
+		t.Fatal(err)
+	}
+	old := regexp.MustCompile(`\bstate=`)
+	for field, want := range map[string]string{
+		"memory.used":        `state_label_x="used"`,
+		"cpu.utilization":    `state_label_x="idle"`,
+		"filesystem.free":    `state_label_x="free"`,
+		"process.count.idle": `status="idle"`, // picks by status, unchanged
+	} {
+		q := monitoring.QueryRequest{Field: field, Targets: targets("a", "b"), End: goldenEnd}
+		before, err := r.Render(q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		after, err := r2.Render(q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(before, "state_label_x") {
+			t.Errorf("%s with the built-in pick_labels: %s", field, before)
+		}
+		if !strings.Contains(after, want) || old.MatchString(after) {
+			t.Errorf("%s with state: state_label_x: %s, want %s and no state=", field, after, want)
+		}
+		if field == "process.count.idle" && before != after {
+			t.Errorf("%s changed with state: %s -> %s", field, before, after)
+		}
+	}
+}
+
+// TestPickKeyWithoutLabel: a computed expression that picks by a key
+// pick_labels has no label for fails the bindings check at load time.
+func TestPickKeyWithoutLabel(t *testing.T) {
+	r := testRenderer(t)
+	changed := maps.Clone(r.Bindings.pickLabels)
+	delete(changed, byState)
+	b := &Bindings{targets: r.Bindings.targets, pickLabels: changed, fields: r.Bindings.fields}
+	if err := b.check(r.Catalog); err == nil || !strings.Contains(err.Error(), "pick_labels") || !strings.Contains(err.Error(), byState) {
+		t.Errorf("missing pick label: %v, want an error naming %s", err, byState)
+	}
+	fn := hm(pick("system_memory_usage_bytes", "no_such_key", "used"))
+	if err := r.Bindings.checkComputed("memory.used", fn); err == nil || !strings.Contains(err.Error(), "no_such_key") {
+		t.Errorf("unknown key: %v, want an error naming it", err)
 	}
 }

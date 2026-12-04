@@ -11,6 +11,15 @@ targets:
   mig: gpu_instance_id
   process: process_executable_name
 
+# pick_labels: the label the stored series carry for each key computed fields
+# pick a series of a set by (memory.used is state="used"). Only the label
+# names are here; the values picked stay in computed_<area>.go.
+pick_labels:
+  state: state
+  status: status
+  direction: direction
+  mig: mig
+
 # fields: single = one stored metric as it is (summed per VM and sub-target),
 #         computed = a Go expression in computed_<area>.go,
 #         unsupported = this storage cannot answer it, with the reason.

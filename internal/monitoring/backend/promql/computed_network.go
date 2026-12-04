@@ -11,7 +11,7 @@ func init() {
 		"network.dropped": "system_network_dropped_total",
 	} {
 		for _, d := range []string{"transmit", "receive"} {
-			fields[field+"."+d] = hm(pickRate(metric, "direction", d, monitoring.TargetInterface))
+			fields[field+"."+d] = hm(pickRate(metric, byDirection, d, monitoring.TargetInterface))
 		}
 	}
 	register(fields)

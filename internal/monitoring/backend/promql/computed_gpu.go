@@ -44,42 +44,42 @@ func nvidiaSMI(field string) string { return stored("nvidia_smi", field, nvidiaU
 func amdSMI(field string) string    { return stored("amd_smi", field, amdUnits) }
 
 // perGPU is a receiver's series per GPU.
-func perGPU(lbl labelOf, metric string) parser.Expr {
+func perGPU(lbl lookup, metric string) parser.Expr {
 	return maxBy(sel(metric), keep(lbl, monitoring.TargetGPU)...)
 }
 
 func init() {
 	fields := map[string]computedFn{
 		"gpu.utilization": gpus(
-			func(l labelOf) parser.Expr { return percent(perGPU(l, nvidiaSMI("utilization.gpu"))) },
-			func(l labelOf) parser.Expr { return percent(perGPU(l, amdSMI("usage.gfx_activity"))) }),
-		"gpu.utilization.encoder": smi(func(l labelOf) parser.Expr { return percent(perGPU(l, nvidiaSMI("utilization.encoder"))) }),
-		"gpu.utilization.decoder": smi(func(l labelOf) parser.Expr { return percent(perGPU(l, nvidiaSMI("utilization.decoder"))) }),
+			func(l lookup) parser.Expr { return percent(perGPU(l, nvidiaSMI("utilization.gpu"))) },
+			func(l lookup) parser.Expr { return percent(perGPU(l, amdSMI("usage.gfx_activity"))) }),
+		"gpu.utilization.encoder": smi(func(l lookup) parser.Expr { return percent(perGPU(l, nvidiaSMI("utilization.encoder"))) }),
+		"gpu.utilization.decoder": smi(func(l lookup) parser.Expr { return percent(perGPU(l, nvidiaSMI("utilization.decoder"))) }),
 		"gpu.memory.used": gpus(
-			func(l labelOf) parser.Expr { return mib(perGPU(l, nvidiaSMI("memory.used"))) },
-			func(l labelOf) parser.Expr { return mib(perGPU(l, amdSMI("mem_usage.used_vram"))) }),
+			func(l lookup) parser.Expr { return mib(perGPU(l, nvidiaSMI("memory.used"))) },
+			func(l lookup) parser.Expr { return mib(perGPU(l, amdSMI("mem_usage.used_vram"))) }),
 		"gpu.memory.limit": gpus(
-			func(l labelOf) parser.Expr { return mib(perGPU(l, nvidiaSMI("memory.total"))) },
-			func(l labelOf) parser.Expr { return mib(perGPU(l, amdSMI("mem_usage.total_vram"))) }),
+			func(l lookup) parser.Expr { return mib(perGPU(l, nvidiaSMI("memory.total"))) },
+			func(l lookup) parser.Expr { return mib(perGPU(l, amdSMI("mem_usage.total_vram"))) }),
 		"gpu.memory.utilization": gpus(
-			func(l labelOf) parser.Expr {
+			func(l lookup) parser.Expr {
 				return div(perGPU(l, nvidiaSMI("memory.used")), perGPU(l, nvidiaSMI("memory.total")))
 			},
-			func(l labelOf) parser.Expr {
+			func(l lookup) parser.Expr {
 				return div(perGPU(l, amdSMI("mem_usage.used_vram")), perGPU(l, amdSMI("mem_usage.total_vram")))
 			}),
 		"gpu.power": gpus(
-			func(l labelOf) parser.Expr { return perGPU(l, nvidiaSMI("power.draw")) },
-			func(l labelOf) parser.Expr { return perGPU(l, amdSMI("power.socket_power")) }),
+			func(l lookup) parser.Expr { return perGPU(l, nvidiaSMI("power.draw")) },
+			func(l lookup) parser.Expr { return perGPU(l, amdSMI("power.socket_power")) }),
 		// XID errors the receiver counts from the kernel log, per GPU and XID
 		// number since boot, added up over the XID numbers.
-		"nvidia.xid.errors": smi(func(l labelOf) parser.Expr {
+		"nvidia.xid.errors": smi(func(l lookup) parser.Expr {
 			return sumBy(sel("nvidia_kmsg_xid_errors_total"), keep(l, monitoring.TargetGPU)...)
 		}),
 		// SM utilization per MIG instance (NVML GPM); the labels of the parent
 		// GPU and of the MIG instance keep the instances apart.
-		"nvidia.mig.sm.utilization": smi(func(l labelOf) parser.Expr {
-			return percent(maxBy(sel("nvml_gpm_sm_utilization_percent", eq("mig", "true")), keep(l, monitoring.TargetGPU, monitoring.TargetMIG)...))
+		"nvidia.mig.sm.utilization": smi(func(l lookup) parser.Expr {
+			return percent(maxBy(sel("nvml_gpm_sm_utilization_percent", eq(l.pickLabel(byMIG), "true")), keep(l, monitoring.TargetGPU, monitoring.TargetMIG)...))
 		}),
 	}
 	for _, f := range []string{
@@ -91,7 +91,7 @@ func init() {
 		"remapped_rows.correctable", "remapped_rows.uncorrectable", "remapped_rows.pending", "remapped_rows.failure",
 	} {
 		metric := nvidiaSMI(f)
-		fields["nvidia."+f] = smi(func(l labelOf) parser.Expr { return perGPU(l, metric) })
+		fields["nvidia."+f] = smi(func(l lookup) parser.Expr { return perGPU(l, metric) })
 	}
 	for _, f := range []string{
 		"usage.umc_activity", "usage.mm_activity", "temperature.edge", "temperature.hotspot", "temperature.mem",
@@ -100,7 +100,7 @@ func init() {
 		"ecc.total_correctable_count", "ecc.total_uncorrectable_count", "ecc.total_deferred_count",
 	} {
 		metric := amdSMI(f)
-		fields["amd."+f] = amd(func(l labelOf) parser.Expr { return perGPU(l, metric) })
+		fields["amd."+f] = amd(func(l lookup) parser.Expr { return perGPU(l, metric) })
 	}
 	register(fields)
 }
