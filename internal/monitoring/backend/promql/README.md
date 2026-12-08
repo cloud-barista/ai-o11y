@@ -7,7 +7,7 @@ appended), so one set of bindings serves them.
 
 | File | What |
 |---|---|
-| `bindings.yaml` | Every catalog field: `single` (one stored metric as it is, summed per VM and sub-target), `computed`, or `unsupported` with the reason. `targets` maps each sub-target kind to the label the series carry. Checked against `bindings.schema.json`. |
+| `bindings.yaml` | Every catalog field: `single` (one stored metric as it is, summed per VM and sub-target), `computed`, or `unsupported` with the reason. `targets` maps each sub-target kind, and `pick_labels` each key a computed field picks a series by (`state`, `status`, …), to the label the series carry. Checked against `bindings.schema.json`. |
 | `computed_<area>.go` | The computed fields: picking one value of a set (`pick`), shares, unit conversions, both GPU vendors. Built as PromQL syntax trees (`ast.go`), never as text. |
 | `fill.go` | What a zero-filled field takes where its series is missing. |
 | `query.go` | A `monitoring.QueryRequest` to PromQL: targets, sub-target filter, window, within, across, top-k. |
@@ -19,6 +19,9 @@ Rules, checked by tests:
 - every catalog field is bound once, and every computed field has its
   expression (`LoadBindings`);
 - no Go source here holds PromQL as text (`TestNoPromQLText`);
+- no computed source holds a stored label as text, and every `pick_labels`
+  key is picked by some computed field (`TestNoStoredLabelText`,
+  `TestPickLabelsUsed`);
 - every stored hostmetrics metric read here is sent by the collector
   (`collector.TestScrapersCoverBindings`);
 - the rendered queries are pinned in `testdata/render.golden.json`
