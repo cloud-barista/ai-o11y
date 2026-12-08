@@ -4,7 +4,7 @@ go 1.26.2
 
 require (
 	github.com/go-sql-driver/mysql v1.8.1
-	github.com/labstack/echo/v4 v4.16.1
+	github.com/labstack/echo/v4 v4.16.3
 	github.com/prometheus/client_model v0.6.3
 	github.com/prometheus/common v0.71.0
 	github.com/prometheus/prometheus v0.315.1
