@@ -293,6 +293,38 @@ func TestConnectTimeout(t *testing.T) {
 	}
 }
 
+// An address that takes a request and never answers, as one does whose
+// packets are dropped on a kept-alive connection, fails Get within its
+// timeout rather than holding up the health check that sent it.
+func TestGetTimeout(t *testing.T) {
+	release := make(chan struct{})
+	hang := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	}))
+	defer hang.Close()
+	defer close(release)
+
+	c, err := NewClient(Config{BaseURLs: []string{hang.URL}, Timeout: time.Minute})
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	if c.getTimeout != DefaultGetTimeout {
+		t.Errorf("getTimeout = %s, want %s", c.getTimeout, DefaultGetTimeout)
+	}
+	c.getTimeout = 100 * time.Millisecond
+	start := time.Now()
+	var out any
+	if err := c.GetData(context.Background(), hang.URL, "/api/v1/stores", &out); err == nil {
+		t.Fatal("GetData against a hanging address succeeded")
+	}
+	if took := time.Since(start); took > 2*time.Second {
+		t.Errorf("took %s, want about the 100ms Get timeout", took)
+	}
+}
+
 // tlsAPI is an https query API behind a path prefix, as a proxy serves it,
 // with a certificate no system CA signs. It returns the server and the file
 // of the CA that signs it.
