@@ -112,9 +112,10 @@ services:
       - query
       - --http-address=0.0.0.0:10902
       # THANOS_ENDPOINT_STRICT=true keeps each store in use and listed while it is
-      # down, rather than dropped after --store.unhealthy-timeout: a Querier cut
-      # off from its stores then fails a query instead of answering empty, and
-      # ai-o11y moves to the next query address. See README (Known limits).
+      # down, rather than dropped after --store.unhealthy-timeout, so every query
+      # fails while any store is down (with partial responses off). A Querier cut
+      # off from its stores fails a query either way, and ai-o11y moves to the
+      # next query address. See README (Known limits).
       - '--endpoint.sd-config=endpoints: [{address: receive-1:10901, strict: ${THANOS_ENDPOINT_STRICT:-false}}, {address: receive-2:10901, strict: ${THANOS_ENDPOINT_STRICT:-false}}, {address: receive-3:10901, strict: ${THANOS_ENDPOINT_STRICT:-false}}, {address: store:10901, strict: ${THANOS_ENDPOINT_STRICT:-false}}]'
       - --query.replica-label=receive_replica
       # The copies are the same samples, so they are merged one to one. The

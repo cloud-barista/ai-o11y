@@ -249,6 +249,49 @@ func TestNoFailoverOnClientError(t *testing.T) {
 	}
 }
 
+// TestFailoverWhenStoresFail: a Thanos Querier that answers but cannot reach
+// its stores fails a query with 422 (execution) when partial responses are
+// off; that is about the Querier, so the next address is tried. Another 422
+// is still the query's own and is returned at once.
+func TestFailoverWhenStoresFail(t *testing.T) {
+	ok := `{"status":"success","data":{"resultType":"vector","result":[{"metric":{},"value":[1700000000,"16"]}]}}`
+	for _, tc := range []struct {
+		name, body string
+		next       bool
+	}{
+		{"no stores", `{"status":"error","errorType":"execution","error":"expanding series: proxy Series(): No StoreAPIs available"}`, true},
+		{"strict store down", `{"status":"error","errorType":"execution","error":"expanding series: proxy Series(): fetch series for {replica=\"10.0.0.11\"}: rpc error: code = Unavailable"}`, true},
+		{"other execution error", `{"status":"error","errorType":"execution","error":"query processing would load too many samples into memory"}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			secondHit := false
+			cutOff := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(http.StatusUnprocessableEntity)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer cutOff.Close()
+			second := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				secondHit = true
+				_, _ = w.Write([]byte(ok))
+			}))
+			defer second.Close()
+
+			c, _ := NewClient(Config{BaseURLs: []string{cutOff.URL, second.URL}, Timeout: time.Second})
+			_, err := c.Instant(context.Background(), "up", time.Time{})
+			if secondHit != tc.next {
+				t.Errorf("next address tried = %v, want %v", secondHit, tc.next)
+			}
+			if tc.next && err != nil {
+				t.Errorf("Instant: %v, want the next address's answer", err)
+			}
+			var apiErr *APIError
+			if !tc.next && (!errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusUnprocessableEntity) {
+				t.Errorf("err = %v, want the 422", err)
+			}
+		})
+	}
+}
+
 // TestAllAddressesFail returns the last address's error.
 func TestAllAddressesFail(t *testing.T) {
 	down := httptest.NewServer(http.NotFoundHandler())

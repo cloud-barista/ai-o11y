@@ -193,11 +193,15 @@ All routes are under `/aio11y` and, when `AIO11Y_AUTH_TOKEN` is set, need
   `AIO11Y_BACKEND_PARTIAL_RESPONSE` is off by default: a query fails when a
   store does not answer (Thanos `partial_response=false`, VictoriaMetrics
   `deny_partial_response=1` on every query, so a cluster's vmselect needs no
-  `-search.denyPartialResponse`). A Thanos Querier drops a store it cannot
-  reach after `--store.unhealthy-timeout` (5m), and one cut off from all its
-  stores then answers empty rather than failing, so ai-o11y does not move to
-  the next query address; `THANOS_ENDPOINT_STRICT=true` in the compose files
-  keeps the stores listed (strict endpoints), at the cost of every query
+  `-search.denyPartialResponse`). A Thanos Querier that answers but cannot
+  reach its stores fails a query with 422 (`execution`, `proxy Series()`),
+  before and after it drops them (`--store.unhealthy-timeout`, 5m), and
+  ai-o11y moves to the next query address. With partial responses on, as the
+  bundled `compose.yaml` sets them, such a Querier answers an empty success,
+  which ai-o11y cannot tell from no data, so queries show nothing until that
+  Querier reaches its stores again (measured on Thanos v0.42.5).
+  `THANOS_ENDPOINT_STRICT=true` in the compose files keeps the stores listed
+  (strict endpoints), at the cost of every query with partial responses off
   failing while any store is down, a replica included.
 - **Write failover**: with several `AIO11Y_BACKEND_WRITE_URL`s and
   `AIO11Y_BACKEND_WRITE_MODE=failover` only the last address has the disk

@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -229,9 +230,10 @@ func (c *Client) post(ctx context.Context, path string, form url.Values, out any
 }
 
 // postAny sends the request to each address in turn until one answers with
-// something other than a failure to connect or a 5xx. A 4xx is the query's
-// own fault and would be the same at every address, so it is returned at
-// once, as is a 429, which post retries from the first address.
+// something other than a failure to connect, a 5xx or a Querier that cannot
+// reach its stores (storesFailed). Any other 4xx is the query's own fault and
+// would be the same at every address, so it is returned at once, as is a
+// 429, which post retries from the first address.
 func (c *Client) postAny(ctx context.Context, path, body string, out any) (bool, time.Duration, error) {
 	var (
 		partial bool
@@ -268,7 +270,23 @@ func failsOver(err error) bool {
 		return true
 	}
 	var apiErr *APIError
-	return errors.As(err, &apiErr) && apiErr.StatusCode >= 500
+	if !errors.As(err, &apiErr) {
+		return false
+	}
+	return apiErr.StatusCode >= 500 || storesFailed(apiErr)
+}
+
+// thanosStoreError is the message of a Thanos Querier's own store fan-out
+// failing ("expanding series: proxy Series(): No StoreAPIs available", or
+// "... proxy Series(): fetch series for {...}: rpc error ..." with strict
+// endpoints), measured on v0.42.5.
+var thanosStoreError = regexp.MustCompile(`proxy Series\(\)`)
+
+// storesFailed tells a Querier that answers but cannot reach its stores: it
+// answers 422 (execution) with partial responses off, which is about that
+// Querier, not the query, so another query address may answer it.
+func storesFailed(e *APIError) bool {
+	return e.StatusCode == http.StatusUnprocessableEntity && e.Type == "execution" && thanosStoreError.MatchString(e.Message)
 }
 
 // postOnce sends the request to one address. It reports the answer partial
