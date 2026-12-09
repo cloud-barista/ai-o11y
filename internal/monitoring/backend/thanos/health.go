@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"maps"
+	"net"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -144,7 +146,7 @@ func (b *Backend) Health(ctx context.Context) (monitoring.BackendHealth, error) 
 				if known {
 					kind = t.Kind
 				}
-				comp, _ := c.At(ctx, node.WithPort(s.Name, thanosHTTPPort), kind, false)
+				comp, _ := c.At(ctx, b.storeHTTPBase(ctx, s.Name, t, known), kind, false)
 				if comp.Type == "" && known {
 					comp.Type, comp.DataNode = t.Name, t.DataNode
 				}
@@ -164,6 +166,68 @@ func (b *Backend) Health(ctx context.Context) (monitoring.BackendHealth, error) 
 		}
 	}
 	return c.Graph.Health(), nil
+}
+
+// storeHTTPBases are the HTTP addresses a store API at the gRPC address grpc
+// may serve its health and metrics on, in the order tried: the port after
+// its gRPC port, as Thanos's defaults (10901, 10902) and the distributed
+// layouts of poc/deploy (Store Gateway 10905, 10906) pair them, then
+// thanosHTTPPort.
+func storeHTTPBases(grpc string) []string {
+	def := node.WithPort(grpc, thanosHTTPPort)
+	_, p, err := net.SplitHostPort(grpc)
+	if err != nil {
+		return []string{def}
+	}
+	port, err := strconv.Atoi(p)
+	if err != nil || port+1 == thanosHTTPPort {
+		return []string{def}
+	}
+	return []string{node.WithPort(grpc, port+1), def}
+}
+
+// storeHTTPBase is the HTTP address to check the store API at grpc at, which
+// the Querier lists as the program want (known when it is one of
+// byStoreType). With more than one candidate (storeHTTPBases) it is the
+// first whose metrics tell want, kept for the next checks; else the first
+// not taken by another program, so a Store Gateway that is down shows down
+// rather than as the Sidecar on the same host.
+func (b *Backend) storeHTTPBase(ctx context.Context, grpc string, want node.Type, known bool) string {
+	bases := storeHTTPBases(grpc)
+	if len(bases) == 1 || !known {
+		return bases[len(bases)-1]
+	}
+	b.mu.Lock()
+	base, ok := b.storeHTTP[grpc]
+	b.mu.Unlock()
+	if ok {
+		return base
+	}
+	free := ""
+	for _, base := range bases {
+		fams, err := b.prober.Families(ctx, base)
+		if err == nil {
+			if t, ok := detect(fams); ok {
+				if t.Name != want.Name {
+					continue
+				}
+				b.mu.Lock()
+				if b.storeHTTP == nil {
+					b.storeHTTP = map[string]string{}
+				}
+				b.storeHTTP[grpc] = base
+				b.mu.Unlock()
+				return base
+			}
+		}
+		if free == "" {
+			free = base
+		}
+	}
+	if free == "" {
+		return bases[len(bases)-1]
+	}
+	return free
 }
 
 // labelSets writes a store's external label sets as "k=v,k=v" joined by "; ".
