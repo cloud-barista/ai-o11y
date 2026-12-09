@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/url"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/cloud-barista/ai-o11y/internal/monitoring"
@@ -69,6 +70,12 @@ type Backend struct {
 	gateways []node.GatewayFile
 	extras   []string
 	prober   *node.Prober
+
+	mu sync.Mutex
+	// storeHTTP is the HTTP address found for each store API's gRPC
+	// address (storeHTTPBase), kept once its metrics told the program the
+	// Querier lists it as.
+	storeHTTP map[string]string
 }
 
 var _ monitoring.Backend = (*Backend)(nil)

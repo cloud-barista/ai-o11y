@@ -101,3 +101,70 @@ func TestHealth(t *testing.T) {
 		t.Errorf("failed store link = %+v", l)
 	}
 }
+
+// TestHealthStoreGatewayPort is poc/deploy/thanos-sidecar/distributed: a
+// Sidecar (gRPC 10901, HTTP 10902) and a Store Gateway (gRPC 10905, HTTP
+// 10906) on one host. Each is checked at its own HTTP port, and a Store
+// Gateway that stops shows down rather than as the Sidecar beside it.
+func TestHealthStoreGatewayPort(t *testing.T) {
+	querier := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"status":"success","data":{
+			"sidecar":[{"name":"vm1:10901","lastCheck":"2026-12-09T00:00:00Z","lastError":null,"labelSets":[{"replica":"vm1"}]}],
+			"store":[{"name":"vm1:10905","lastCheck":"2026-12-09T00:00:00Z","lastError":null,"labelSets":[{"replica":"vm1"}]},
+				{"name":"vm2:10905","lastCheck":"2026-12-09T00:00:00Z","lastError":"connection refused","labelSets":[]}]}}`))
+	}))
+	defer querier.Close()
+	b, err := New(Config{QueryURLs: []string{querier.URL}, Timeout: time.Second}, renderer(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sidecar := nodetest.Component("/-/ready", "thanos_sidecar_prometheus_up 1\n")
+	store := nodetest.Component("/-/ready", "thanos_bucket_store_series_blocks_queried_count 0\n")
+	net := nodetest.Net{"vm1:10902": sidecar, "vm1:10906": store, "vm2:10902": sidecar}
+	b.prober.HTTP.Transport = net
+
+	check := func(want map[string]monitoring.Status) {
+		t.Helper()
+		h, err := b.Health(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		comps := map[string]monitoring.Component{}
+		for _, c := range h.Components {
+			comps[c.ID] = c
+		}
+		for id, status := range want {
+			if c, ok := comps[id]; !ok || c.Status != status {
+				t.Errorf("%s = %q (found %v), want %q", id, c.Status, ok, status)
+			}
+		}
+		if s := comps["read:http://vm1:10902"]; s.Type != "sidecar" || s.Detail["store_api"] != "vm1:10901" {
+			t.Errorf("Sidecar = %+v, want its own node", s)
+		}
+	}
+	check(map[string]monitoring.Status{
+		"read:http://vm1:10902": monitoring.StatusUp,
+		"read:http://vm1:10906": monitoring.StatusUp,
+		// Never answered, beside a Sidecar: its own port, down.
+		"read:http://vm2:10906": monitoring.StatusDown,
+	})
+	delete(net, "vm1:10906")
+	check(map[string]monitoring.Status{
+		"read:http://vm1:10902": monitoring.StatusUp,
+		"read:http://vm1:10906": monitoring.StatusDown,
+	})
+}
+
+func TestStoreHTTPBases(t *testing.T) {
+	for grpc, want := range map[string][]string{
+		"vm1:10901":   {"http://vm1:10902"},
+		"vm1:10905":   {"http://vm1:10906", "http://vm1:10902"},
+		"vm1:10903":   {"http://vm1:10904", "http://vm1:10902"},
+		"no-port":     {"http://no-port:10902"},
+		"[::1]:10905": {"http://[::1]:10906", "http://[::1]:10902"},
+	} {
+		if got := storeHTTPBases(grpc); strings.Join(got, ",") != strings.Join(want, ",") {
+			t.Errorf("storeHTTPBases(%q) = %v, want %v", grpc, got, want)
+		}
+	}
+}
