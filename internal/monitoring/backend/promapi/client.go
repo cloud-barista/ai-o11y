@@ -37,6 +37,11 @@ const (
 	// DefaultConnectTimeout bounds connecting to one address, so an address
 	// that does not answer at all hands over to the next one quickly.
 	DefaultConnectTimeout = 5 * time.Second
+	// DefaultGetTimeout bounds one Get, the request a health check sends to
+	// one address, as node.DefaultTimeout bounds a component probe. Without
+	// it a request on a kept-alive connection to an address that drops
+	// packets waits on TCP retransmission, minutes, and holds up the check.
+	DefaultGetTimeout = 3 * time.Second
 )
 
 // Config is where the query API is and how every request is sent.
@@ -103,6 +108,7 @@ type Client struct {
 	baseURLs   []string
 	httpClient *http.Client
 	retry      retry.Policy
+	getTimeout time.Duration
 }
 
 // NewClient builds a Client from cfg.
@@ -141,6 +147,7 @@ func NewClient(cfg Config) (*Client, error) {
 		baseURLs:   baseURLs,
 		httpClient: &http.Client{Transport: transport},
 		retry:      retry.Default(),
+		getTimeout: DefaultGetTimeout,
 	}, nil
 }
 
@@ -435,8 +442,11 @@ const maxHealthBody = 4 << 20
 
 // Get fetches path from the one address base, with the client's headers and
 // TLS, and returns the body of a 2xx answer. It does not move to another
-// address: a health check asks each address on its own.
+// address: a health check asks each address on its own. One answer must
+// arrive within DefaultGetTimeout.
 func (c *Client) Get(ctx context.Context, base, path string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, c.getTimeout)
+	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(base, "/")+path, nil)
 	if err != nil {
 		return nil, fmt.Errorf("failed to build request: %w", err)
