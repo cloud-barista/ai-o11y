@@ -2,7 +2,7 @@
 #
 # The Go version is pinned to the one in go.mod rather than to "latest", so that
 # a rebuild months from now produces the binary this was verified with.
-FROM golang:1.26.2-alpine AS build
+FROM golang:1.26.12-alpine AS build
 
 WORKDIR /src
 
@@ -19,7 +19,7 @@ RUN --mount=type=cache,target=/go/pkg/mod CGO_ENABLED=0 go build -trimpath -ldfl
 # Collector stage: the collector VMs download from ai-o11y
 # (/aio11y/agent/binary/<platform>), built with the OpenTelemetry Collector
 # Builder from otelcol/ for each platform a VM may run.
-FROM golang:1.26.2-alpine AS otelcol
+FROM golang:1.26.12-alpine AS otelcol
 
 RUN apk add --no-cache git
 RUN GOBIN=/usr/local/bin go install go.opentelemetry.io/collector/cmd/builder@v0.164.0
